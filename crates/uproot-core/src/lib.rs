@@ -8,8 +8,10 @@
 
 pub mod build_info;
 pub mod cancel;
+pub mod com;
 pub mod elevation;
 pub mod environment_path;
+pub mod firewall;
 pub mod inno_setup_log;
 pub mod msi;
 pub mod path_rules;
@@ -17,6 +19,7 @@ pub mod process_runner;
 pub mod program_names;
 pub mod recycle_bin;
 pub mod reg_file;
+pub mod reg_value;
 pub mod registry_links;
 pub mod registry_location;
 pub mod restore_point;
@@ -25,6 +28,7 @@ pub mod shortcut_file;
 pub mod sizes;
 pub mod text;
 pub mod uninstall_command;
+pub mod user_profiles;
 pub mod win;
 
 pub use cancel::{Cancel, Cancelled};
