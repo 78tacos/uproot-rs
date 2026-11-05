@@ -1,0 +1,15 @@
+[package]
+name = "uproot-core"
+description = "Uproot's engine: examining uninstallers, finding leftovers, removing and restoring them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+rayon.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows.workspace = true
+winreg.workspace = true

@@ -1,0 +1,31 @@
+//! Uproot's engine: examining a program's uninstaller, running it, finding what it left behind,
+//! and removing that with a backup that can be put back.
+//!
+//! A port of the C# Uproot engine, keeping its file formats so the two can read each other's
+//! backups.
+
+#![cfg(windows)]
+
+pub mod build_info;
+pub mod cancel;
+pub mod elevation;
+pub mod environment_path;
+pub mod inno_setup_log;
+pub mod msi;
+pub mod path_rules;
+pub mod process_runner;
+pub mod recycle_bin;
+pub mod reg_file;
+pub mod registry_links;
+pub mod registry_location;
+pub mod restore_point;
+pub mod shared_dlls;
+pub mod shortcut_file;
+pub mod sizes;
+pub mod text;
+pub mod uninstall_command;
+pub mod win;
+
+pub use cancel::{Cancel, Cancelled};
+pub use registry_location::{Hive, RegistryLocation};
+pub use uninstall_command::UninstallCommand;

@@ -1,0 +1,9 @@
+[package]
+name = "uproot-cli"
+description = "Uproot's command line, shipped as uproot.com"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uproot-core.workspace = true
