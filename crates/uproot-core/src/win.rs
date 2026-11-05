@@ -191,7 +191,8 @@ pub fn extension(path: &str) -> String {
 /// "C:\" for "C:\Windows", "\\server\share\" for a UNC path. None for a relative path.
 pub fn path_root(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
-    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/') {
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
         return Some(format!("{}:\\", path[..1].to_ascii_uppercase()));
     }
     if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {

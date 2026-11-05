@@ -272,10 +272,7 @@ mod tests {
             RegistryLocation::machine(r"SOFTWARE\Classes\.txt").as_32bit_write().sub_key,
             r"SOFTWARE\Classes\.txt"
         );
-        assert_eq!(
-            RegistryLocation::current_user(r"Software\Contoso").as_32bit_write().sub_key,
-            r"Software\Contoso"
-        );
+        assert_eq!(RegistryLocation::current_user(r"Software\Contoso").as_32bit_write().sub_key, r"Software\Contoso");
         assert_eq!(
             RegistryLocation::users(r"S-1-5-21-1\Software\Classes\CLSID\{x}").as_32bit_write().sub_key,
             r"S-1-5-21-1\Software\Classes\WOW6432Node\CLSID\{x}"

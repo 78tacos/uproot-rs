@@ -223,7 +223,8 @@ mod tests {
 
     #[test]
     fn captures_output_and_exit_code() {
-        let result = run(&cmd(), &["/d", "/c", "echo one& echo two& exit 3"], Duration::from_secs(10), &Cancel::none()).unwrap();
+        let result =
+            run(&cmd(), &["/d", "/c", "echo one& echo two& exit 3"], Duration::from_secs(10), &Cancel::none()).unwrap();
         assert_eq!(result.exit_code, 3);
         assert!(result.stdout.contains("one"));
         assert!(result.stdout.contains("two"));
@@ -252,10 +253,16 @@ mod tests {
 
     #[test]
     fn environment_variables_reach_the_child() {
-        let options = RunOptions { environment: vec![("UPROOT_TEST_VALUE".into(), "hello".into())], ..Default::default() };
-        let result =
-            run_with(&cmd(), &["/d", "/c", "echo %UPROOT_TEST_VALUE%"], Duration::from_secs(10), &Cancel::none(), &options)
-                .unwrap();
+        let options =
+            RunOptions { environment: vec![("UPROOT_TEST_VALUE".into(), "hello".into())], ..Default::default() };
+        let result = run_with(
+            &cmd(),
+            &["/d", "/c", "echo %UPROOT_TEST_VALUE%"],
+            Duration::from_secs(10),
+            &Cancel::none(),
+            &options,
+        )
+        .unwrap();
         assert!(result.stdout.contains("hello"));
     }
 }

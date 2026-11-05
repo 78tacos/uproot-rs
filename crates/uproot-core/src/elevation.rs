@@ -18,8 +18,8 @@ use windows::Win32::Security::{
     WinBuiltinAdministratorsSid,
 };
 use windows::Win32::System::RemoteDesktop::{
-    ProcessIdToSessionId, WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTSDomainName, WTSFreeMemory, WTSQuerySessionInformationW,
-    WTSUserName,
+    ProcessIdToSessionId, WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTSDomainName, WTSFreeMemory,
+    WTSQuerySessionInformationW, WTSUserName,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
@@ -165,7 +165,15 @@ pub fn interactive_user_sid() -> Option<String> {
         let mut sid_size = 0u32;
         let mut domain_size = 0u32;
         let mut use_ = SID_NAME_USE::default();
-        let _ = LookupAccountNameW(PCWSTR::null(), PCWSTR(name.as_ptr()), None, &mut sid_size, None, &mut domain_size, &mut use_);
+        let _ = LookupAccountNameW(
+            PCWSTR::null(),
+            PCWSTR(name.as_ptr()),
+            None,
+            &mut sid_size,
+            None,
+            &mut domain_size,
+            &mut use_,
+        );
         if sid_size == 0 {
             return None;
         }
@@ -257,7 +265,11 @@ pub fn start_elevated(executable: &str, arguments: &[&str], wait: Option<Duratio
                 ElevatedStart::Started(None)
             }
         } else {
-            ElevatedStart::Failed(format!("{} did not finish within {} minutes.", win::file_name(executable), wait.as_secs() / 60))
+            ElevatedStart::Failed(format!(
+                "{} did not finish within {} minutes.",
+                win::file_name(executable),
+                wait.as_secs() / 60
+            ))
         };
         let _ = CloseHandle(process);
         result
@@ -277,7 +289,11 @@ pub struct RelaunchOutcome {
 /// `started` is true, since two instances must not run at once.
 pub fn relaunch_as_administrator(executable: Option<&str>) -> RelaunchOutcome {
     if is_elevated() {
-        return RelaunchOutcome { started: false, message: "Uproot is already running as administrator.".into(), cancelled: false };
+        return RelaunchOutcome {
+            started: false,
+            message: "Uproot is already running as administrator.".into(),
+            cancelled: false,
+        };
     }
 
     let executable = match executable.map(str::to_string).or_else(current_executable) {
@@ -294,11 +310,15 @@ pub fn relaunch_as_administrator(executable: Option<&str>) -> RelaunchOutcome {
     // Tells the new instance not to wait on a mutex the old one has not released yet.
     match start_elevated(&executable, &["--restarted"], None) {
         ElevatedStart::Started(_) => {
-            RelaunchOutcome { started: true, message: "Restarting with administrator rights…".into(), cancelled: false }
+            RelaunchOutcome {
+                started: true, message: "Restarting with administrator rights…".into(), cancelled: false
+            }
         }
-        ElevatedStart::Cancelled => {
-            RelaunchOutcome { started: false, message: "The administrator prompt was cancelled.".into(), cancelled: true }
-        }
+        ElevatedStart::Cancelled => RelaunchOutcome {
+            started: false,
+            message: "The administrator prompt was cancelled.".into(),
+            cancelled: true,
+        },
         ElevatedStart::Failed(message) => RelaunchOutcome { started: false, message, cancelled: false },
     }
 }
@@ -475,21 +495,38 @@ mod tests {
 
     #[test]
     fn not_elevated_is_always_you() {
-        let c = AccountContext::evaluate(false, Some(ADMIN), Some(ADMIN_SID), Some(ME), Some(MY_SID), TokenElevation::Default, false);
+        let c = AccountContext::evaluate(
+            false,
+            Some(ADMIN),
+            Some(ADMIN_SID),
+            Some(ME),
+            Some(MY_SID),
+            TokenElevation::Default,
+            false,
+        );
         assert!(!c.as_another_account);
         assert!(c.describe_other_account().is_none());
     }
 
     #[test]
     fn elevated_as_yourself_is_you() {
-        let c = AccountContext::evaluate(true, Some(ME), Some(MY_SID), Some(ME), Some(MY_SID), TokenElevation::Full, true);
+        let c =
+            AccountContext::evaluate(true, Some(ME), Some(MY_SID), Some(ME), Some(MY_SID), TokenElevation::Full, true);
         assert!(!c.as_another_account);
         assert!(c.can_elevate_as_self);
     }
 
     #[test]
     fn elevated_as_someone_else_says_so() {
-        let c = AccountContext::evaluate(true, Some(ADMIN), Some(ADMIN_SID), Some(ME), Some(MY_SID), TokenElevation::Full, true);
+        let c = AccountContext::evaluate(
+            true,
+            Some(ADMIN),
+            Some(ADMIN_SID),
+            Some(ME),
+            Some(MY_SID),
+            TokenElevation::Full,
+            true,
+        );
         assert!(c.as_another_account);
         assert!(!c.can_elevate_as_self);
         assert_eq!(c.describe_other_account().unwrap(), r"Uproot is running as PC\admin, not as you (PC\joseph).");
@@ -498,7 +535,15 @@ mod tests {
     #[test]
     fn sids_decide_before_names() {
         // Same name, different SID: a local and a domain account can share a short name.
-        let c = AccountContext::evaluate(true, Some(ME), Some(ADMIN_SID), Some(ME), Some(MY_SID), TokenElevation::Full, true);
+        let c = AccountContext::evaluate(
+            true,
+            Some(ME),
+            Some(ADMIN_SID),
+            Some(ME),
+            Some(MY_SID),
+            TokenElevation::Full,
+            true,
+        );
         assert!(c.as_another_account);
     }
 
@@ -517,10 +562,26 @@ mod tests {
 
     #[test]
     fn an_administrator_with_uac_can_elevate_as_themselves() {
-        let admin = AccountContext::evaluate(false, Some(ME), Some(MY_SID), Some(ME), Some(MY_SID), TokenElevation::Limited, false);
+        let admin = AccountContext::evaluate(
+            false,
+            Some(ME),
+            Some(MY_SID),
+            Some(ME),
+            Some(MY_SID),
+            TokenElevation::Limited,
+            false,
+        );
         assert!(admin.can_elevate_as_self);
 
-        let standard = AccountContext::evaluate(false, Some(ME), Some(MY_SID), Some(ME), Some(MY_SID), TokenElevation::Default, false);
+        let standard = AccountContext::evaluate(
+            false,
+            Some(ME),
+            Some(MY_SID),
+            Some(ME),
+            Some(MY_SID),
+            TokenElevation::Default,
+            false,
+        );
         assert!(!standard.can_elevate_as_self);
     }
 

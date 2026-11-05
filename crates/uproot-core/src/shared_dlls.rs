@@ -69,7 +69,8 @@ mod tests {
 
     #[test]
     fn a_file_counted_for_others_is_in_use() {
-        let counts = SharedDllCounts::from_pairs([(r"C:\Shared\common.dll".into(), 2), (r"c:\shared\COMMON.dll".into(), 1)]);
+        let counts =
+            SharedDllCounts::from_pairs([(r"C:\Shared\common.dll".into(), 2), (r"c:\shared\COMMON.dll".into(), 1)]);
         assert!(counts.is_in_use_by_others(r"C:\Shared\common.dll", 1));
         assert!(!counts.is_in_use_by_others(r"C:\Shared\common.dll", 2));
         assert!(!counts.is_in_use_by_others(r"C:\Shared\other.dll", 0));

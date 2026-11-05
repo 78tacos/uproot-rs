@@ -2,7 +2,9 @@
 //! taken out — or put back — without touching any other, their order, or the value's type.
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+};
 use windows::core::PCWSTR;
 
 use crate::text::eq_ic;
@@ -41,7 +43,11 @@ pub fn with(value: Option<&str>, entry: &str) -> String {
     if split(current).iter().any(|e| same_entry(e, entry)) {
         return current.to_string();
     }
-    if current.is_empty() || current.ends_with(';') { format!("{current}{entry}") } else { format!("{current};{entry}") }
+    if current.is_empty() || current.ends_with(';') {
+        format!("{current}{entry}")
+    } else {
+        format!("{current};{entry}")
+    }
 }
 
 /// Tells running programs the environment changed, as the System Properties dialog does, so a
