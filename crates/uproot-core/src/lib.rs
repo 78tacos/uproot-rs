@@ -14,6 +14,7 @@ pub mod inno_setup_log;
 pub mod msi;
 pub mod path_rules;
 pub mod process_runner;
+pub mod program_names;
 pub mod recycle_bin;
 pub mod reg_file;
 pub mod registry_links;

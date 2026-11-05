@@ -204,6 +204,7 @@ mod tests {
         let folder = r"C:\Program Files\Microsoft VS Code";
         assert!(references(r#""C:\Program Files\Microsoft VS Code\Code.exe" --x"#, folder));
         assert!(references(r"C:\Program Files\Microsoft VS Code", folder));
+        assert!(references(r"c:\program files\microsoft vs code", folder));
         assert!(references(r"C:\X;C:\Program Files\Microsoft VS Code;C:\Y", folder));
         assert!(!references(r"C:\Program Files\Microsoft VS Code Insiders\Code - Insiders.exe", folder));
     }
@@ -221,12 +222,21 @@ mod tests {
         );
         assert_eq!(service_image(Some(r#""C:\Svc\a b.exe" -k"#)).as_deref(), Some(r"C:\Svc\a b.exe"));
         assert_eq!(service_image(Some(r"\??\C:\Svc\d.sys")).as_deref(), Some(r"C:\Svc\d.sys"));
+        assert!(same_path(
+            &service_image(Some(r"%SystemRoot%\System32\svchost.exe -k netsvcs -p")).unwrap(),
+            &win::join(&win::windows_directory(), r"System32\svchost.exe")
+        ));
+        assert!(is_within(
+            &format!(r"\??\{}\System32\drivers\x.sys", win::windows_directory()),
+            &win::windows_directory()
+        ));
     }
 
     #[test]
     fn network_paths_are_spotted() {
         assert!(is_network_path(r"\\server\share\x"));
         assert!(is_network_path(r"\\?\UNC\server\share\x"));
+        assert!(is_network_path(r"\\localhost\C$\Windows"));
         assert!(!is_network_path(r"C:\x"));
     }
 }

@@ -285,6 +285,39 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_path_keeps_its_arguments_verbatim() {
+        let c = UninstallCommand::parse_with(
+            Some(r#""C:\Program Files\App\setup.exe" --uninstall --system-level"#),
+            &|_| false,
+        )
+        .unwrap();
+        assert_eq!(c.file_name, r"C:\Program Files\App\setup.exe");
+        assert_eq!(c.arguments, "--uninstall --system-level");
+    }
+
+    #[test]
+    fn arguments_after_the_existing_exe_are_kept_whole() {
+        let exists = exists_only(&[r"C:\Program Files\My App\uninst.exe"]);
+        let c = UninstallCommand::parse_with(Some(r"C:\Program Files\My App\uninst.exe /S /D=C:\x"), &exists).unwrap();
+        assert_eq!(c.arguments, r"/S /D=C:\x");
+    }
+
+    #[test]
+    fn maintenance_mode_is_told_apart_from_removal() {
+        let msiexec = win::join(&win::system_directory(), "msiexec.exe");
+        for (arguments, maintenance) in [
+            ("/I{AC76BA86-1033-FFFF-7760-BC15014EA700}", true),
+            ("/i {AC76BA86-1033-FFFF-7760-BC15014EA700}", true),
+            ("/X{AC76BA86-1033-FFFF-7760-BC15014EA700}", false),
+            ("/x {AC76BA86-1033-FFFF-7760-BC15014EA700} /qn", false),
+        ] {
+            let c = UninstallCommand::new(msiexec.clone(), arguments);
+            assert_eq!(c.is_msi_maintenance_mode(), maintenance, "{arguments}");
+            assert_eq!(c.msi_product_code().as_deref(), Some("{AC76BA86-1033-FFFF-7760-BC15014EA700}"));
+        }
+    }
+
+    #[test]
     fn nothing_usable_is_none() {
         assert!(UninstallCommand::parse(None).is_none());
         assert!(UninstallCommand::parse(Some("   ")).is_none());
