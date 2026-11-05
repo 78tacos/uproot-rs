@@ -9,6 +9,7 @@ license.workspace = true
 chrono.workspace = true
 rayon.workspace = true
 regex.workspace = true
+roxmltree = "0.21.2"
 serde.workspace = true
 serde_json.workspace = true
 windows.workspace = true

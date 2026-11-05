@@ -30,8 +30,10 @@ pub mod restore_point;
 pub mod shared_dlls;
 pub mod shortcut_file;
 pub mod sizes;
+pub mod store_apps;
 pub mod text;
 pub mod uninstall_command;
+pub mod uninstaller_runner;
 pub mod user_profiles;
 pub mod win;
 
