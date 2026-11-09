@@ -15,6 +15,19 @@ pub fn format(bytes: u64) -> String {
     }
 }
 
+/// A count as .NET's "N0" writes it: 1,234,567.
+pub fn count(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// .NET's "0.#": one decimal place, dropped when it is zero.
 fn one_decimal(value: f64) -> String {
     let rounded = (value * 10.0).round() / 10.0;
@@ -29,5 +42,13 @@ mod tests {
         assert_eq!(super::format(12 * 1024), "12 KB");
         assert_eq!(super::format(1536 * 1024), "1.5 MB");
         assert_eq!(super::format(2_684_354_560), "2.5 GB");
+    }
+
+    #[test]
+    fn counts_are_grouped_in_thousands() {
+        assert_eq!(super::count(0), "0");
+        assert_eq!(super::count(999), "999");
+        assert_eq!(super::count(1000), "1,000");
+        assert_eq!(super::count(1_234_567), "1,234,567");
     }
 }

@@ -12,6 +12,7 @@ pub mod cancel;
 pub mod com;
 pub mod elevation;
 pub mod environment_path;
+pub mod file_version;
 pub mod firewall;
 pub mod inno_setup_log;
 pub mod installation;
