@@ -6,6 +6,7 @@
 
 #![cfg(windows)]
 
+pub mod backup_trust;
 pub mod build_info;
 pub mod cancel;
 pub mod com;
@@ -15,6 +16,8 @@ pub mod firewall;
 pub mod inno_setup_log;
 pub mod installation;
 pub mod installed_program;
+pub mod leftover_item;
+pub mod leftover_safety;
 pub mod msi;
 pub mod path_rules;
 pub mod process_runner;
@@ -26,6 +29,7 @@ pub mod reg_file;
 pub mod reg_value;
 pub mod registry_links;
 pub mod registry_location;
+pub mod removal_backup;
 pub mod restore_point;
 pub mod shared_dlls;
 pub mod shortcut_file;
@@ -33,6 +37,7 @@ pub mod sizes;
 pub mod store_apps;
 pub mod text;
 pub mod uninstall_command;
+pub mod uninstaller_analyzer;
 pub mod uninstaller_runner;
 pub mod user_profiles;
 pub mod win;

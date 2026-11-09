@@ -73,6 +73,8 @@ pub fn windows_directory() -> String {
 pub enum Folder {
     ProgramFiles,
     ProgramFilesX86,
+    CommonProgramFiles,
+    CommonProgramFilesX86,
     CommonApplicationData,
     LocalApplicationData,
     ApplicationData,
@@ -92,6 +94,8 @@ impl Folder {
         match self {
             Folder::ProgramFiles => s::FOLDERID_ProgramFiles,
             Folder::ProgramFilesX86 => s::FOLDERID_ProgramFilesX86,
+            Folder::CommonProgramFiles => s::FOLDERID_ProgramFilesCommon,
+            Folder::CommonProgramFilesX86 => s::FOLDERID_ProgramFilesCommonX86,
             Folder::CommonApplicationData => s::FOLDERID_ProgramData,
             Folder::LocalApplicationData => s::FOLDERID_LocalAppData,
             Folder::ApplicationData => s::FOLDERID_RoamingAppData,
@@ -121,6 +125,17 @@ pub fn folder(which: Folder) -> String {
             Err(_) => String::new(),
         }
     }
+}
+
+/// The root of every drive Windows has a letter for: "C:\", "D:\".
+pub fn drive_roots() -> Vec<String> {
+    let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+    (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:\\", (b'A' + i) as char)).collect()
+}
+
+/// The folder this program's executable is in, as .NET's AppContext.BaseDirectory.
+pub fn app_base_directory() -> String {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_default()
 }
 
 /// An environment variable, or None when it is unset or empty.
