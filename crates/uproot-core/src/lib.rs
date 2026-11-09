@@ -18,6 +18,7 @@ pub mod installation;
 pub mod installed_program;
 pub mod leftover_item;
 pub mod leftover_safety;
+pub mod leftover_scan_context;
 pub mod msi;
 pub mod path_rules;
 pub mod process_runner;

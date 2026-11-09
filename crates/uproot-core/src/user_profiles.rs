@@ -214,7 +214,7 @@ fn known_folder(id: &GUID) -> Option<String> {
 }
 
 /// Replaces every occurrence of `from` in `text`, ignoring case.
-fn replace_ic(text: &str, from: &str, to: &str) -> String {
+pub(crate) fn replace_ic(text: &str, from: &str, to: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(index) = crate::text::find_ic(rest, from, 0) {
