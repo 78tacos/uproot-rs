@@ -33,6 +33,7 @@ pub mod registry_links;
 pub mod registry_location;
 pub mod removal_backup;
 pub mod restore_point;
+pub mod scheduled_tasks;
 pub mod shared_dlls;
 pub mod shortcut_file;
 pub mod sizes;
