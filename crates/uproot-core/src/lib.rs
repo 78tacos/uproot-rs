@@ -9,6 +9,7 @@
 pub mod backup_trust;
 pub mod build_info;
 pub mod cancel;
+pub mod cli;
 pub mod com;
 pub mod elevation;
 pub mod environment_path;
