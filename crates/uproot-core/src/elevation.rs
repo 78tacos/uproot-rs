@@ -57,12 +57,12 @@ pub fn is_current_process_elevated() -> bool {
 
 /// The SID this process runs as, as "S-1-5-21-…".
 pub fn current_user_sid() -> Option<String> {
-    with_token_user(|sid| sid_to_string(sid))
+    with_token_user(sid_to_string)
 }
 
 /// "DOMAIN\user" this process runs as.
 pub fn current_account_name() -> Option<String> {
-    with_token_user(|sid| account_name_of(sid))
+    with_token_user(account_name_of)
 }
 
 fn with_token_user<T>(f: impl FnOnce(PSID) -> Option<T>) -> Option<T> {

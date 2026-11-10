@@ -27,7 +27,7 @@ pub fn normalize(path: &str) -> Option<String> {
 
     // Keep a drive root recognisable as one: "C:\" rather than "C:".
     if let Some(root) = root
-        && full.trim_end_matches('\\').len() + 1 <= root.len()
+        && full.trim_end_matches('\\').len() < root.len()
     {
         return Some(root);
     }

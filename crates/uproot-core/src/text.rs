@@ -61,9 +61,9 @@ pub fn find_ic(hay: &str, needle: &str, from: usize) -> Option<usize> {
         if starts_with_ic(&hay[start..], needle) {
             return Some(start);
         }
-        match hay[start..].chars().next() {
-            Some(c) => start += c.len_utf8(),
-            None => return None,
+        {
+            let c = hay[start..].chars().next()?;
+            start += c.len_utf8()
         }
     }
     None

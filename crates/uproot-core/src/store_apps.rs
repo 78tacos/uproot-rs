@@ -312,7 +312,7 @@ try { Remove-AppxPackage -Package $env:UPROOT_PACKAGE; 'REMOVED' } catch { 'FAIL
             Err(PowerShellError::Other(message)) => (String::new(), message),
         };
 
-    let line = output.split('\n').map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("").to_string();
+    let line = output.split('\n').map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").to_string();
 
     if line.starts_with("REMOVED") {
         return UninstallerRunResult {

@@ -291,11 +291,11 @@ fn expand_short_names(path: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A minimal .lnk: header, then LinkInfo with a local base path.
-    fn shortcut(target: &str) -> Vec<u8> {
+    pub(crate) fn shortcut(target: &str) -> Vec<u8> {
         let mut header = vec![0u8; 0x4C];
         header[0..4].copy_from_slice(&0x4Ci32.to_le_bytes());
         header[0x14..0x18].copy_from_slice(&0x2i32.to_le_bytes()); // HasLinkInfo
