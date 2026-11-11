@@ -17,6 +17,8 @@ pub enum Tone {
     Success,
     Warning,
     Danger,
+    /// Kept so the palette matches the WPF one, where critical labels used it.
+    #[allow(dead_code)]
     Critical,
 }
 
@@ -36,7 +38,6 @@ pub struct Palette {
     pub accent_pressed: Color32,
     pub on_accent: Color32,
     tones: [(Color32, Color32); 6],
-    pub scroll_thumb: Color32,
     pub row_action_bg: Color32,
     pub row_action_border: Color32,
     pub cta_bg: Color32,
@@ -71,7 +72,6 @@ pub const LIGHT: Palette = Palette {
         (rgb(0xFBDEDC), rgb(0x9C1F1A)),
         (rgb(0xC0332B), rgb(0xFFFFFF)),
     ],
-    scroll_thumb: rgb(0xC0C7D2),
     row_action_bg: rgb(0xEEF1F6),
     row_action_border: rgb(0xCFD6E0),
     cta_bg: rgb(0x1C7038),
@@ -102,7 +102,6 @@ pub const DARK: Palette = Palette {
         (rgb(0x4A1E1E), rgb(0xF2857F)),
         (rgb(0xB3261E), rgb(0xFFE9E7)),
     ],
-    scroll_thumb: rgb(0x3A4150),
     row_action_bg: rgb(0x323947),
     row_action_border: rgb(0x424B5C),
     cta_bg: rgb(0x1F7A3D),
@@ -124,10 +123,6 @@ impl Palette {
 /// The semibold face, used for headings and names.
 pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
-}
-
-pub fn mono() -> FontFamily {
-    FontFamily::Monospace
 }
 
 pub const H1: f32 = 20.0;

@@ -250,7 +250,7 @@ pub fn show(state: &mut RestoreState, ui: &mut Ui) -> bool {
                             )
                             .clicked()
                     {
-                        let outcome = elevation::relaunch_as_administrator(None);
+                        let outcome = crate::install_flow::restart_as_administrator();
                         state.status = outcome.message;
                         state.exit_requested = outcome.started;
                     }

@@ -115,6 +115,11 @@ fn header(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
             {
                 actions.push(Action::Restore);
             }
+            if let Some(offer) = &app.install_offer
+                && widgets::button(ui, Kind::Cta, &offer.label, true).on_hover_text(&offer.tooltip).clicked()
+            {
+                actions.push(Action::Install);
+            }
         });
     });
 }
@@ -419,6 +424,10 @@ fn detail(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
 
 /// What Restart as admin will do: for a standard user, it switches to the administrator account.
 fn restart_tooltip(account: &AccountContext) -> String {
+    restart_tooltip_base(account) + &crate::install_flow::restart_tooltip_suffix()
+}
+
+fn restart_tooltip_base(account: &AccountContext) -> String {
     if account.can_elevate_as_self {
         "Closes Uproot and opens it again with administrator rights.".into()
     } else {

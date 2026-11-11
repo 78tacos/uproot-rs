@@ -15,8 +15,6 @@ pub enum Kind {
     Ghost,
     /// The green call to action: installing Uproot.
     Cta,
-    /// Red, for removing things.
-    Danger,
 }
 
 /// A button. Disabled, it shows but does nothing.
@@ -38,7 +36,6 @@ pub fn button(ui: &mut Ui, kind: Kind, text: &str, enabled: bool) -> Response {
 
     let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
-    let (danger_bg, danger_fg) = p.tone(Tone::Critical);
     let (fill, stroke, fg) = match (kind, enabled) {
         (Kind::Ghost, true) => {
             (if hovered { p.row_hover } else { Color32::TRANSPARENT }, Stroke::new(1.0, p.divider), p.text_secondary)
@@ -67,9 +64,6 @@ pub fn button(ui: &mut Ui, kind: Kind, text: &str, enabled: bool) -> Response {
             Stroke::new(1.0, p.cta_border),
             Color32::WHITE,
         ),
-        (Kind::Danger, true) => {
-            (if hovered { danger_bg.gamma_multiply(1.15) } else { danger_bg }, Stroke::NONE, danger_fg)
-        }
     };
 
     let painter = ui.painter();

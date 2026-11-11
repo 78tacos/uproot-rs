@@ -617,11 +617,10 @@ fn footer(state: &mut SessionState, ui: &mut Ui, requests: &mut Requests) {
                     requests.close = true;
                 }
             }
-            Step::Done => {
-                if widgets::button(ui, Kind::Primary, "Close", true).clicked() {
+            Step::Done
+                if widgets::button(ui, Kind::Primary, "Close", true).clicked() => {
                     requests.close = true;
                 }
-            }
             _ => {}
         });
     });

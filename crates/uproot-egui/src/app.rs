@@ -60,6 +60,8 @@ pub struct UprootApp {
     restore: Option<RestoreState>,
     /// Find leftovers of a removed program, while it is open.
     search: Option<SearchDialog>,
+    /// Installing this copy for everyone, when that would change anything.
+    pub install_offer: Option<crate::install_flow::InstallOffer>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
     ctx: egui::Context,
@@ -85,6 +87,7 @@ impl UprootApp {
             session: None,
             restore: None,
             search: None,
+            install_offer: crate::install_flow::install_offer(),
             tx,
             rx,
             ctx: cc.egui_ctx.clone(),
@@ -223,7 +226,14 @@ impl UprootApp {
             Action::Export => self.export(),
             Action::Restore => self.restore = Some(RestoreState::new(&self.ctx)),
             Action::FindLeftovers => self.search = Some(SearchDialog::default()),
-            Action::Install => self.status = "Not in this build yet.".into(),
+            Action::Install => {
+                // Installs this copy for everyone, then offers to carry on from the installed one:
+                // that is the copy the Start menu opens, and the one that restarts as administrator.
+                if crate::install_flow::install(true, false) && crate::install_flow::offer_installed_copy() {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                self.install_offer = crate::install_flow::install_offer();
+            }
         }
     }
 
@@ -341,7 +351,7 @@ impl UprootApp {
     }
 
     fn restart_as_admin(&mut self) {
-        let outcome = elevation::relaunch_as_administrator(None);
+        let outcome = crate::install_flow::restart_as_administrator();
         self.status = outcome.message;
         if outcome.started {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);

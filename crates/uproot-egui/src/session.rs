@@ -566,10 +566,6 @@ impl SessionState {
         groups
     }
 
-    pub fn rescan_needed(&self) -> bool {
-        self.scanned && self.mode != self.scanned_mode
-    }
-
     // ---- Done ---------------------------------------------------------------------
 
     pub fn done_summary(&self) -> String {
@@ -871,7 +867,7 @@ impl SessionState {
     }
 
     pub fn restart_as_admin(&mut self) {
-        let outcome = elevation::relaunch_as_administrator(None);
+        let outcome = crate::install_flow::restart_as_administrator();
         self.status = outcome.message;
         if outcome.started {
             self.exit_requested = true;

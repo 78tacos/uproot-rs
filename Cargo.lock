@@ -3037,6 +3037,7 @@ dependencies = [
  "eframe",
  "rfd",
  "uproot-core",
+ "windows",
  "winresource",
 ]
 
