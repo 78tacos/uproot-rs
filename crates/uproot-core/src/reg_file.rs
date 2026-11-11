@@ -283,7 +283,7 @@ impl RegFile {
 /// Text from a file's bytes, the encoding told by its byte order mark as .NET's StreamReader
 /// tells it: UTF-16 either way round, UTF-32 either way round, UTF-8 with or without one.
 /// Anything that does not decode becomes U+FFFD.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
         let (pairs, odd) = bytes.as_chunks::<2>();
         let mut text = String::from_utf16_lossy(&pairs.iter().map(|&pair| unit(pair)).collect::<Vec<_>>());
