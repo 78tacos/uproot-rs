@@ -198,6 +198,8 @@ fn list(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
 
             let id = ui.make_persistent_id(("program-row", row_index));
             let response = ui.interact(card, id, Sense::click());
+            let name = app.programs.rows[row_index].name().to_string();
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &name));
 
             let fill = if selected {
                 p.row_selected

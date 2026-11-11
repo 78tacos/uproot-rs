@@ -14,6 +14,8 @@ use uproot_core::uninstaller_analyzer::{self, UninstallerProfile};
 
 use crate::main_window;
 use crate::programs::Programs;
+use crate::session::{SessionState, Step};
+use crate::session_window;
 use crate::theme;
 
 /// What background work reports back.
@@ -48,9 +50,17 @@ pub struct UprootApp {
     pub analyzing: Option<String>,
     analysis_cancel: Cancel,
     pub preparing_batch: bool,
+    /// The uninstall window, while one is open.
+    session: Option<OpenSession>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
     ctx: egui::Context,
+}
+
+struct OpenSession {
+    state: SessionState,
+    /// The window title last set, so it is only sent when it changes.
+    title: String,
 }
 
 impl UprootApp {
@@ -64,6 +74,7 @@ impl UprootApp {
             analyzing: None,
             analysis_cancel: Cancel::new(),
             preparing_batch: false,
+            session: None,
             tx,
             rx,
             ctx: cc.egui_ctx.clone(),
@@ -247,10 +258,70 @@ impl UprootApp {
         });
     }
 
+    /// Opens the uninstall flow for one program or several. It takes over the window until it is
+    /// closed, as the WPF version's modal dialog did: the program list behind it goes stale the
+    /// moment an uninstaller runs, and is reloaded when the session closes.
+    ///
+    /// It is a page of the main window rather than a window of its own because eframe gives only
+    /// its main window to screen readers; a second window would be invisible to them.
     fn open_session(&mut self, analyses: Vec<UninstallerProfile>, leftovers_only: bool) {
-        let names: Vec<&str> = analyses.iter().map(|a| a.program.display_name.as_str()).collect();
-        let what = if leftovers_only { "leftover scan" } else { "uninstall" };
-        self.status = format!("The {what} window is not in this build yet ({}).", names.join(", "));
+        self.status.clear();
+        self.session =
+            Some(OpenSession { state: SessionState::new(&self.ctx, analyses, leftovers_only), title: String::new() });
+    }
+
+    /// Draws the uninstall session, and closes it when asked — after confirming, when it is busy.
+    fn show_session(&mut self, ui: &mut egui::Ui) {
+        let Some(open) = &mut self.session else { return };
+        open.state.poll();
+
+        let title = open.state.title();
+        if title != open.title {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            open.title = title;
+        }
+
+        let requests = session_window::show(&mut open.state, ui);
+        let state = &mut open.state;
+        if state.is_busy() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
+        // The window's own close button quits Uproot; while work is under way, only once that is
+        // confirmed. Close in the session goes back to the list.
+        let quitting = ui.input(|i| i.viewport().close_requested());
+        if !quitting && !requests.close && !state.exit_requested {
+            return;
+        }
+
+        // Stopping mid-way is allowed but not silently: the uninstaller carries on regardless, and
+        // a removal stopped part-way leaves some items gone and others not.
+        if state.is_busy() && !state.exit_requested {
+            let message = if state.step == Step::Running {
+                "The uninstaller is still running and will carry on without Uproot. Close anyway? Leftovers will not                  be scanned for."
+            } else {
+                "Stop and close? Anything already removed stays removed."
+            };
+            if !session_window::confirm(&state.title(), message, rfd::MessageLevel::Info) {
+                if quitting {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+                return;
+            }
+            state.stop_waiting();
+            state.cancel_work();
+        }
+
+        let exit = state.exit_requested;
+        let changed = state.changed_anything;
+        self.session = None;
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Title("Uproot".into()));
+
+        if exit {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if changed && !quitting {
+            self.load();
+        }
     }
 
     fn restart_as_admin(&mut self) {
@@ -348,9 +419,13 @@ impl eframe::App for UprootApp {
             self.handle(message);
         }
 
-        let actions = main_window::show(self, ui);
-        for action in actions {
-            self.act(action);
+        if self.session.is_some() {
+            self.show_session(ui);
+        } else {
+            let actions = main_window::show(self, ui);
+            for action in actions {
+                self.act(action);
+            }
         }
 
         self.analyze_selected();

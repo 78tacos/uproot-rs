@@ -30,6 +30,8 @@ pub fn button(ui: &mut Ui, kind: Kind, text: &str, enabled: bool) -> Response {
 
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    // Screen readers and UI Automation see it as the button it is, by its label.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     if !ui.is_rect_visible(rect) {
         return response;
     }

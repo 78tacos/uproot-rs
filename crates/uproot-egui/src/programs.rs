@@ -63,7 +63,7 @@ pub struct Chip {
 }
 
 impl Chip {
-    fn new(text: impl Into<String>, tone: Tone, explanation: impl Into<String>) -> Chip {
+    pub fn new(text: impl Into<String>, tone: Tone, explanation: impl Into<String>) -> Chip {
         Chip { text: text.into(), tone, explanation: explanation.into() }
     }
 }

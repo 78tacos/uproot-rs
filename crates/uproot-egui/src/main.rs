@@ -5,13 +5,15 @@
 mod app;
 mod main_window;
 mod programs;
+mod session;
+mod session_window;
 mod theme;
 mod widgets;
 
 use eframe::egui;
 
 /// The largest picture in the app's .ico, which holds PNGs, for the title bar and taskbar.
-fn window_icon() -> Option<egui::IconData> {
+pub fn window_icon() -> Option<egui::IconData> {
     let ico: &[u8] = include_bytes!("../assets/app.ico");
     let count = u16::from_le_bytes([*ico.get(4)?, *ico.get(5)?]) as usize;
     let mut best: Option<(u32, &[u8])> = None;
