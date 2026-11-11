@@ -44,6 +44,7 @@ pub mod sizes;
 pub mod store_apps;
 pub mod text;
 pub mod uninstall_command;
+pub mod uninstall_session;
 pub mod uninstall_target;
 pub mod uninstaller_analyzer;
 pub mod uninstaller_runner;
