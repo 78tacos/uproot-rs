@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/uproot-core", "crates/uproot-cli"]
+members = ["crates/uproot-core", "crates/uproot-cli", "crates/uproot-egui"]
 
 [workspace.package]
 version = "0.1.0"
