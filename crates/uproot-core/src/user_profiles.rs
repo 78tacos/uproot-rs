@@ -369,7 +369,7 @@ pub fn mount_by_name<'a>(mount_names: impl IntoIterator<Item = &'a str>) -> Hive
     mounts
 }
 
-fn enable_privilege(name: &str) -> bool {
+pub(crate) fn enable_privilege(name: &str) -> bool {
     unsafe {
         let mut token = HANDLE::default();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token).is_err() {
