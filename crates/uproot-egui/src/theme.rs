@@ -176,8 +176,10 @@ fn visuals(palette: &Palette, dark: bool) -> Visuals {
     v.window_corner_radius = CornerRadius::same(8);
     v.menu_corner_radius = CornerRadius::same(6);
     v.hyperlink_color = palette.accent;
-    v.selection.bg_fill = palette.accent;
-    v.selection.stroke = Stroke::new(1.0, palette.on_accent);
+    // egui outlines a focused text box with the selection stroke, and shows selected items in a
+    // list in its colour on the selection fill: an accent outline, and accent text on a pale fill.
+    v.selection.bg_fill = palette.row_selected;
+    v.selection.stroke = Stroke::new(1.0, palette.accent);
     v.override_text_color = Some(palette.text_secondary);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.divider);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text_secondary);

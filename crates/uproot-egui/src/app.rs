@@ -14,6 +14,8 @@ use uproot_core::uninstaller_analyzer::{self, UninstallerProfile};
 
 use crate::main_window;
 use crate::programs::Programs;
+use crate::restore::{self, RestoreState};
+use crate::search_dialog::{self, SearchDialog};
 use crate::session::{SessionState, Step};
 use crate::session_window;
 use crate::theme;
@@ -25,6 +27,8 @@ pub enum Message {
     Analysis(String, Box<UninstallerProfile>),
     AnalysisFailed(String, String),
     Batch(Result<Vec<UninstallerProfile>, String>),
+    /// A program that is no longer listed, analysed for a leftover scan.
+    Search(Box<UninstallerProfile>),
 }
 
 /// What the window asked for; done after drawing, when nothing is borrowed.
@@ -52,6 +56,10 @@ pub struct UprootApp {
     pub preparing_batch: bool,
     /// The uninstall window, while one is open.
     session: Option<OpenSession>,
+    /// Restore removed items, while it is open.
+    restore: Option<RestoreState>,
+    /// Find leftovers of a removed program, while it is open.
+    search: Option<SearchDialog>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
     ctx: egui::Context,
@@ -75,6 +83,8 @@ impl UprootApp {
             analysis_cancel: Cancel::new(),
             preparing_batch: false,
             session: None,
+            restore: None,
+            search: None,
             tx,
             rx,
             ctx: cc.egui_ctx.clone(),
@@ -169,6 +179,12 @@ impl UprootApp {
                     Err(error) => self.status = format!("Could not examine them all: {error}"),
                 }
             }
+
+            Message::Search(analysis) => {
+                self.preparing_batch = false;
+                self.status.clear();
+                self.open_session(vec![*analysis], true);
+            }
         }
     }
 
@@ -205,9 +221,9 @@ impl UprootApp {
             Action::OpenRegistryEntry => self.open_registry_entry(),
             Action::CopyName => self.copy_name(),
             Action::Export => self.export(),
-            Action::Restore | Action::FindLeftovers | Action::Install => {
-                self.status = "Not in this build yet.".into();
-            }
+            Action::Restore => self.restore = Some(RestoreState::new(&self.ctx)),
+            Action::FindLeftovers => self.search = Some(SearchDialog::default()),
+            Action::Install => self.status = "Not in this build yet.".into(),
         }
     }
 
@@ -413,6 +429,36 @@ pub fn open_registry_editor_at(key: &RegistryLocation) {
     let _ = elevation::start_elevated("regedit.exe", &["-m"], None);
 }
 
+impl UprootApp {
+    /// Starts a leftover search for a program that is no longer listed.
+    fn search_by_name(&mut self, name: String, publisher: Option<String>, folder: Option<String>) {
+        self.preparing_batch = true;
+        self.status = format!("Examining {name}…");
+        self.spawn(move || {
+            let program = InstalledProgram::for_name(&name, publisher.as_deref(), folder.as_deref());
+            match uninstaller_analyzer::analyze(&program, &Cancel::none()) {
+                Ok(analysis) => Message::Search(Box::new(analysis)),
+                Err(_) => Message::Batch(Err("stopped".into())),
+            }
+        });
+    }
+
+    fn show_restore(&mut self, ui: &mut egui::Ui) {
+        let Some(state) = &mut self.restore else { return };
+        let close = restore::show(state, ui);
+        let exit = state.exit_requested;
+        if close || exit {
+            self.restore = None;
+            if exit {
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                // Putting things back can put programs back in the list.
+                self.load();
+            }
+        }
+    }
+}
+
 impl eframe::App for UprootApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         while let Ok(message) = self.rx.try_recv() {
@@ -421,10 +467,23 @@ impl eframe::App for UprootApp {
 
         if self.session.is_some() {
             self.show_session(ui);
+        } else if self.restore.is_some() {
+            self.show_restore(ui);
         } else {
             let actions = main_window::show(self, ui);
             for action in actions {
                 self.act(action);
+            }
+
+            if let Some(dialog) = &mut self.search {
+                match dialog.show(ui) {
+                    search_dialog::Outcome::Open => {}
+                    search_dialog::Outcome::Cancel => self.search = None,
+                    search_dialog::Outcome::Search { name, publisher, folder } => {
+                        self.search = None;
+                        self.search_by_name(name, publisher, folder);
+                    }
+                }
             }
         }
 

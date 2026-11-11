@@ -5,6 +5,8 @@
 mod app;
 mod main_window;
 mod programs;
+mod restore;
+mod search_dialog;
 mod session;
 mod session_window;
 mod theme;
