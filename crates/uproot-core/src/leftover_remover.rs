@@ -1334,15 +1334,23 @@ pub(crate) mod tests {
 
     #[test]
     fn a_path_entry_is_matched_by_its_text_not_by_what_it_expands_to() {
+        // %TMP% or %TEMP% already leads to the test's folders, so the second entry can name the
+        // same folder through a variable without this test setting one: changing the process
+        // environment while other tests read it can crash the test run.
         let f = Fixture::new();
         let bin = win::join(&f.install_folder(), "bin");
-        let variable = format!("UPROOT_TEST_HOME_{}", std::process::id());
-        // SAFETY: Windows serialises access to the process environment block itself, and the
-        // variable's name is this test's own.
-        unsafe { std::env::set_var(&variable, f.install_folder()) };
+        let temp = std::env::temp_dir().to_string_lossy().trim_end_matches('\\').to_string();
+        let Some(variable) = ["TMP", "TEMP"]
+            .into_iter()
+            .find(|v| std::env::var(v).is_ok_and(|value| crate::path_rules::same_path(&value, &temp)))
+        else {
+            panic!("neither TMP nor TEMP leads to {temp}");
+        };
+        let rest = crate::text::strip_prefix_ic(&f.install_folder(), &temp).map(str::to_string).unwrap();
+        let through_variable = format!(r"%{variable}%{rest}\bin");
 
         let environment = f.key(&f.environment_key());
-        let value = format!(r"{bin};%{variable}%\bin");
+        let value = format!(r"{bin};{through_variable}");
         environment.set_raw_value("Path", &text_value(&value, RegType::REG_EXPAND_SZ)).unwrap();
 
         let literal = LeftoverItem {
@@ -1352,11 +1360,10 @@ pub(crate) mod tests {
         };
 
         let status = f.remove(&[literal], false).outcomes[0].status;
-        unsafe { std::env::remove_var(&variable) };
 
         assert_eq!(status, RemovalStatus::Removed);
         let (left, kind) = path_value(&f.environment_key().open().unwrap()).unwrap();
-        assert_eq!(left, format!(r"%{variable}%\bin"));
+        assert_eq!(left, through_variable);
         assert_eq!(kind, RegType::REG_EXPAND_SZ);
     }
 

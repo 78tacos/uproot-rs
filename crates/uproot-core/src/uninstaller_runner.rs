@@ -620,13 +620,14 @@ mod tests {
         assert_eq!(result.exit_code, Some(0), "{}", result.message);
 
         // A console program started without a console gets a conhost.exe of its own, which is
-        // its child and is followed with it. Something else on the PC may be installing through
+        // its child and is followed with it, and may outlast it by a moment. Something else on the PC may be installing through
         // Windows Installer meanwhile, and that is waited for too.
         let seen = seen.into_inner().unwrap();
         assert!(!seen.is_empty());
         assert!(
             seen.iter().all(|t| eq_ic(t, "Waiting for ping.exe to finish…")
                 || t == "Waiting for the uninstaller (2 processes) to finish…"
+                || eq_ic(t, "Waiting for conhost.exe to finish…")
                 || t == "Waiting for Windows Installer to finish…"),
             "{seen:?}"
         );
