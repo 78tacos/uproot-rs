@@ -71,10 +71,23 @@ fn with_token_user<T>(f: impl FnOnce(PSID) -> Option<T>) -> Option<T> {
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
         let mut needed = 0u32;
         let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
-        let mut buffer = vec![0u8; needed as usize];
-        let ok = GetTokenInformation(token, TokenUser, Some(buffer.as_mut_ptr() as _), needed, &mut needed).is_ok();
+        let needed_bytes = needed as usize;
+        if needed_bytes < std::mem::size_of::<TOKEN_USER>() {
+            let _ = CloseHandle(token);
+            return None;
+        }
+        let words = needed_bytes.div_ceil(std::mem::size_of::<u64>());
+        let mut buffer = vec![0u64; words];
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr() as *mut _),
+            needed,
+            &mut needed,
+        )
+        .is_ok();
         let _ = CloseHandle(token);
-        if !ok {
+        if !ok || (needed as usize) < std::mem::size_of::<TOKEN_USER>() {
             return None;
         }
         let user = &*(buffer.as_ptr() as *const TOKEN_USER);

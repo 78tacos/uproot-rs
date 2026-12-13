@@ -153,7 +153,7 @@ impl RemovalHistory {
     /// The removal backed up in `folder`, if its manifest can be read.
     pub fn read(folder: &str) -> Option<RemovalRecord> {
         let file = win::join(folder, removal_backup::MANIFEST_NAME);
-        if !file_exists(&file) {
+        if !plain_file_exists(&file) {
             return None;
         }
 
@@ -709,15 +709,43 @@ fn is_rooted(path: &str) -> bool {
     path.starts_with(['\\', '/']) || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
-/// The backup file for an item, which must be inside its backup folder.
+/// True for a regular (non-directory, non-reparse-point) file.
+fn plain_file_exists(path: &str) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| {
+        let a = m.file_attributes();
+        a & FILE_ATTRIBUTE_DIRECTORY == 0 && a & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    })
+}
+
+/// The backup file for an item, which must be a real file inside its backup folder with no
+/// symbolic links or junctions anywhere along the relative path.
 fn backup_file(record: &RemovalRecord, item: &ManifestItem) -> Option<String> {
     let backup = item.backup.as_deref()?;
 
-    let folder = format!("{}\\", win::full_path(&record.folder)?.trim_end_matches('\\'));
+    let root = win::full_path(&record.folder)?;
+    let root_trimmed = root.trim_end_matches('\\');
+    let folder = format!("{root_trimmed}\\");
     let combined = if is_rooted(backup) { backup.to_string() } else { format!("{folder}{backup}") };
     let file = win::full_path(&combined)?;
 
-    (starts_with_ic(&file, &folder) && file_exists(&file)).then_some(file)
+    if !starts_with_ic(&file, &folder) || !plain_file_exists(&file) {
+        return None;
+    }
+
+    // Refuse any junction or symlink between the backup folder and the file.
+    let relative = &file[folder.len()..];
+    let mut current = root_trimmed.to_string();
+    for segment in relative.split('\\').filter(|s| !s.is_empty()) {
+        current = win::join(&current, segment);
+        let Ok(meta) = fs::symlink_metadata(&current) else {
+            return None;
+        };
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+    }
+
+    Some(file)
 }
 
 /// Reads an item's .reg backup once and checks it writes nothing outside `key`. The reason, in
