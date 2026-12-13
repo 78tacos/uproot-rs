@@ -8,17 +8,21 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
-    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, DACL_SECURITY_INFORMATION, GetAce,
     GetAclInformation, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, IsValidSid, OWNER_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
 };
-use windows::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+    OPEN_EXISTING, READ_CONTROL, WRITE_DAC, WRITE_OWNER,
+};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
 use crate::elevation;
@@ -91,6 +95,48 @@ pub fn try_ensure_admin_folder() -> Option<String> {
     Some(folder)
 }
 
+struct OwnedHandle(HANDLE);
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Opens `path` without following symlinks/junctions and verifies the open handle is a real
+/// directory, never a reparse point, eliminating TOCTOU races before mutating its security
+/// descriptor.
+fn open_directory_no_follow(path: &str, access: u32) -> io::Result<OwnedHandle> {
+    let name = win::wide(path);
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(name.as_ptr()),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    }
+    .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF))?;
+    let owned = OwnedHandle(handle);
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(owned.0, &mut info) }
+        .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF))?;
+
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{path} is not a folder.")));
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::other(format!("{path} is a link.")));
+    }
+    Ok(owned)
+}
+
 /// Makes one level of the tree locked: creates it locked, or, when it exists already — made
 /// first by someone else, say — takes ownership and replaces its permissions. A link is never
 /// accepted. What such a folder already holds stays untrusted, since its entries keep their own
@@ -109,9 +155,18 @@ fn secure(path: &str, reader: Option<&str>) -> io::Result<()> {
             }
 
             if !own_acl_is_locked(OsStr::new(path)) {
+                if !user_profiles::enable_privilege("SeTakeOwnershipPrivilege") {
+                    return Err(io::Error::other("The take-ownership privilege is not held."));
+                }
                 let descriptor = LockedDescriptor::new(reader)?;
-                take_ownership(path, &descriptor)?;
-                descriptor.apply(path)?;
+                // Open with WRITE_OWNER first so taking ownership works even when the current DACL
+                // denies WRITE_DAC to administrators; then re-open with WRITE_DAC on a verified
+                // non-reparse handle to apply the locked DACL.
+                let owner_handle = open_directory_no_follow(path, WRITE_OWNER.0)?;
+                take_ownership(owner_handle.0, &descriptor)?;
+                drop(owner_handle);
+                let dacl_handle = open_directory_no_follow(path, WRITE_OWNER.0 | WRITE_DAC.0 | READ_CONTROL.0)?;
+                descriptor.apply_handle(dacl_handle.0)?;
             }
         }
     }
@@ -126,15 +181,10 @@ fn secure(path: &str, reader: Option<&str>) -> io::Result<()> {
 
 /// Ownership first, in its own write, so the new permissions are ours to set. Needs the
 /// take-ownership privilege, which .NET's SetAccessControl enabled for an owner.
-fn take_ownership(path: &str, descriptor: &LockedDescriptor) -> io::Result<()> {
-    if !user_profiles::enable_privilege("SeTakeOwnershipPrivilege") {
-        return Err(io::Error::other("The take-ownership privilege is not held."));
-    }
-
-    let name = win::wide(path);
+fn take_ownership(handle: HANDLE, descriptor: &LockedDescriptor) -> io::Result<()> {
     let result = unsafe {
-        SetNamedSecurityInfoW(
-            PCWSTR(name.as_ptr()),
+        SetSecurityInfo(
+            handle,
             SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION,
             Some(descriptor.owner()?),
@@ -457,13 +507,12 @@ impl LockedDescriptor {
         Ok(dacl)
     }
 
-    /// Replaces an existing folder's owner and permissions with these, protected from
+    /// Replaces an existing folder's owner and permissions on the open handle, protected from
     /// inheriting anything from above.
-    fn apply(&self, path: &str) -> io::Result<()> {
-        let name = win::wide(path);
+    fn apply_handle(&self, handle: HANDLE) -> io::Result<()> {
         let result = unsafe {
-            SetNamedSecurityInfoW(
-                PCWSTR(name.as_ptr()),
+            SetSecurityInfo(
+                handle,
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                 Some(self.owner()?),

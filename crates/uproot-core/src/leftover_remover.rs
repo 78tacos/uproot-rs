@@ -41,7 +41,7 @@ use crate::registry_links;
 use crate::registry_location::{Hive, RegistryLocation};
 use crate::removal_backup::{self, RemovalBackup, directory_exists, file_exists};
 use crate::scheduled_tasks;
-use crate::text::{contains_ic, eq_ic, starts_with_ic};
+use crate::text::{contains_ic, eq_ic};
 use crate::user_profiles;
 use crate::win;
 
@@ -243,7 +243,7 @@ impl<'a> LeftoverRemover<'a> {
         let mount_names: Vec<&str> = items
             .iter()
             .filter_map(|i| i.registry_key.as_ref())
-            .filter(|k| k.hive == Hive::Users && starts_with_ic(&k.sub_key, user_profiles::MOUNT_PREFIX))
+            .filter(|k| k.hive == Hive::Users && user_profiles::is_mount_name(&k.sub_key))
             .map(|k| k.sub_key.split('\\').next().unwrap_or_default())
             .collect();
         let _mounts = (!mount_names.is_empty()).then(|| user_profiles::mount_by_name(mount_names));
@@ -500,8 +500,12 @@ fn dispose(item: &LeftoverItem, options: &RemovalOptions, is_folder: bool) -> Re
 
     // Deleting a folder removes a junction or symbolic link inside it as the link, never what it
     // points at, so a link planted inside a leftover folder cannot redirect the deletion.
+    // For a file symlink, skip SetFileAttributesW (which follows symlinks to the target) and
+    // unlink the symlink itself.
     let deleted = if is_folder {
         fs::remove_dir_all(&item.path)
+    } else if is_reparse_point(&item.path).unwrap_or(false) {
+        fs::remove_file(&item.path)
     } else {
         set_attributes_normal(&item.path).and_then(|_| fs::remove_file(&item.path))
     };
@@ -732,10 +736,16 @@ fn task_commands(task_path: &str) -> Vec<String> {
 
 fn remove_service(item: &LeftoverItem, backup: &mut RemovalBackup) -> io::Result<RemovalOutcome> {
     let name = item.path.as_str();
+    if name.trim().is_empty() || name.contains('\\') || name.contains('/') {
+        return Ok(RemovalOutcome::new(item.clone(), RemovalStatus::Refused, "Not a valid service name."));
+    }
     let location = service_key(name);
 
     if !location.exists() {
         return Ok(skipped(item, "Already gone."));
+    }
+    if registry_links::has_link(&location, false) {
+        return Ok(link_refused(item));
     }
     let Some(file) = backup.export_key(&location)? else {
         return Ok(could_not_back_up(item));
