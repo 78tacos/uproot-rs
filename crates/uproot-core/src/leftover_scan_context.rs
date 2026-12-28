@@ -10,6 +10,7 @@ use crate::leftover_safety::{self, MACHINE_TRACE_KEYS, USER_TRACE_KEYS};
 use crate::path_rules;
 use crate::reg_value;
 use crate::registry_location::{Hive, RegistryLocation};
+use crate::shared_dlls::SharedDllCounts;
 use crate::text::{eq_ic, strip_prefix_ic};
 use crate::user_profiles::{self, HiveMounts, UserProfile};
 use crate::win;
@@ -24,7 +25,9 @@ pub struct ProfileScope {
     pub profile_root: Option<String>,
     /// Folders programs keep their own things in: AppData\Roaming, Local, LocalLow, Local\Programs.
     pub data_folders: Vec<String>,
-    /// Start menu and desktop folders, searched for shortcuts.
+    /// Start menu Programs folders, searched for shortcuts and for folders named after the program.
+    pub start_menu_folders: Vec<String>,
+    /// Desktop and Quick Launch folders, searched for shortcuts only (never for folders by name).
     pub shortcut_folders: Vec<String>,
     /// Temp folders, searched only in Expert mode.
     pub temp_folders: Vec<String>,
@@ -56,6 +59,8 @@ pub struct LeftoverScanContext {
     pub event_log_key: Option<RegistryLocation>,
     /// SharedDLLs keys, where Windows counts the programs using each shared file.
     pub shared_dlls_keys: Vec<RegistryLocation>,
+    /// Optional pre-loaded SharedDLLs reference counts for tests; None reads from the registry.
+    pub(crate) shared_dll_counts: Option<SharedDllCounts>,
     /// The firewall to check for rules. None to skip it.
     pub firewall: Option<Arc<dyn Firewall>>,
     pub include_scheduled_tasks: bool,
@@ -89,7 +94,8 @@ impl LeftoverScanContext {
                 win::join(&program_files_x86, "Common Files"),
                 program_data,
             ],
-            shortcut_folders: vec![folder(Folder::CommonPrograms), folder(Folder::CommonDesktop)],
+            start_menu_folders: vec![folder(Folder::CommonPrograms)],
+            shortcut_folders: vec![folder(Folder::CommonDesktop)],
             temp_folders: vec![win::join(&win::windows_directory(), "Temp")],
             software_keys: vec![
                 RegistryLocation::machine("SOFTWARE"),
@@ -138,6 +144,7 @@ impl LeftoverScanContext {
                 RegistryLocation::machine(r"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs"),
                 RegistryLocation::machine(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\SharedDLLs"),
             ],
+            shared_dll_counts: None,
             firewall: Some(Arc::new(WindowsFirewall)),
             include_scheduled_tasks: true,
             profile_roots: all.iter().map(|p| p.profile_path.clone()).collect(),
@@ -204,8 +211,8 @@ fn for_profile(profile: &UserProfile) -> ProfileScope {
             profile.local_low_app_data(),
             win::join(&profile.local_app_data(), "Programs"),
         ],
+        start_menu_folders: vec![profile.start_menu_programs()],
         shortcut_folders: vec![
-            profile.start_menu_programs(),
             shell_folder(profile, "Desktop").unwrap_or_else(|| win::join(&profile.profile_path, "Desktop")),
             win::join_all(&[&profile.roaming_app_data(), "Microsoft", "Internet Explorer", "Quick Launch"]),
         ],

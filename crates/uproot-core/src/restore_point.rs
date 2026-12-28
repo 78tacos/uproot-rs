@@ -57,7 +57,7 @@ pub fn create(description: &str, cancel: &Cancel) -> Result<RestorePointOutcome,
     }
 
     match run_script(&powershell, SCRIPT, description, cancel) {
-        Ok(result) => Ok(interpret(&result.stdout)),
+        Ok(result) => Ok(interpret(&result.stdout, &result.stderr)),
         Err(RunError::Cancelled) => Err(Cancelled),
         Err(e) => {
             if cancel.is_cancelled() {
@@ -88,7 +88,7 @@ fn run_script(powershell: &str, script: &str, description: &str, cancel: &Cancel
 }
 
 /// What the script's last line says happened.
-fn interpret(output: &str) -> RestorePointOutcome {
+fn interpret(output: &str, stderr: &str) -> RestorePointOutcome {
     let line = output.split('\n').map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
 
     if line.starts_with("CREATED") {
@@ -100,7 +100,12 @@ fn interpret(output: &str) -> RestorePointOutcome {
     if let Some(reason) = line.strip_prefix("FAILED ") {
         return RestorePointOutcome::new(false, format!("Could not create a restore point: {reason}"));
     }
-    RestorePointOutcome::new(false, "Could not create a restore point.")
+    let trimmed_error = stderr.trim();
+    if trimmed_error.is_empty() {
+        RestorePointOutcome::new(false, "Could not create a restore point.")
+    } else {
+        RestorePointOutcome::new(false, format!("Could not create a restore point: {trimmed_error}"))
+    }
 }
 
 /// At most `max` UTF-16 units of `value`, never splitting a character.
@@ -143,17 +148,24 @@ mod tests {
 
     #[test]
     fn the_last_line_says_what_happened() {
-        assert_eq!(interpret("noise\r\nCREATED\r\n\r\n"), RestorePointOutcome::new(true, "Created a restore point."));
         assert_eq!(
-            interpret("SKIPPED A new system restore point cannot be created.\n"),
+            interpret("noise\r\nCREATED\r\n\r\n", ""),
+            RestorePointOutcome::new(true, "Created a restore point.")
+        );
+        assert_eq!(
+            interpret("SKIPPED A new system restore point cannot be created.\n", ""),
             RestorePointOutcome::new(false, "No restore point: A new system restore point cannot be created.")
         );
         assert_eq!(
-            interpret("FAILED Access is denied.\n"),
+            interpret("FAILED Access is denied.\n", ""),
             RestorePointOutcome::new(false, "Could not create a restore point: Access is denied.")
         );
-        assert_eq!(interpret(""), RestorePointOutcome::new(false, "Could not create a restore point."));
-        assert_eq!(interpret("SKIPPED \n"), RestorePointOutcome::new(false, "Could not create a restore point."));
+        assert_eq!(interpret("", ""), RestorePointOutcome::new(false, "Could not create a restore point."));
+        assert_eq!(
+            interpret("", "PowerShell crashed.\n"),
+            RestorePointOutcome::new(false, "Could not create a restore point: PowerShell crashed.")
+        );
+        assert_eq!(interpret("SKIPPED \n", ""), RestorePointOutcome::new(false, "Could not create a restore point."));
     }
 
     #[test]

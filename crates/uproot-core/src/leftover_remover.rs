@@ -734,9 +734,16 @@ fn task_commands(task_path: &str) -> Vec<String> {
     scheduled_tasks::commands_of(task_path, &Cancel::none()).unwrap_or_default()
 }
 
+pub(crate) fn is_valid_service_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.starts_with('-')
+        && !name.contains(['\\', '/'])
+        && !name.chars().any(char::is_control)
+}
+
 fn remove_service(item: &LeftoverItem, backup: &mut RemovalBackup) -> io::Result<RemovalOutcome> {
     let name = item.path.as_str();
-    if name.trim().is_empty() || name.contains('\\') || name.contains('/') {
+    if !is_valid_service_name(name) {
         return Ok(RemovalOutcome::new(item.clone(), RemovalStatus::Refused, "Not a valid service name."));
     }
     let location = service_key(name);
@@ -744,7 +751,7 @@ fn remove_service(item: &LeftoverItem, backup: &mut RemovalBackup) -> io::Result
     if !location.exists() {
         return Ok(skipped(item, "Already gone."));
     }
-    if registry_links::has_link(&location, false) {
+    if registry_links::has_link(&location, true) {
         return Ok(link_refused(item));
     }
     let Some(file) = backup.export_key(&location)? else {
@@ -1514,5 +1521,16 @@ pub(crate) mod tests {
 
         let denied = windows::core::Error::from_hresult(windows::core::HRESULT(0x8007_0005_u32 as i32));
         assert!(is_access_denied(&com_error(denied)));
+    }
+
+    #[test]
+    fn invalid_service_names_are_rejected() {
+        assert!(is_valid_service_name("MyService"));
+        assert!(!is_valid_service_name(""));
+        assert!(!is_valid_service_name("   "));
+        assert!(!is_valid_service_name("-delete"));
+        assert!(!is_valid_service_name(r"Foo\Bar"));
+        assert!(!is_valid_service_name("Foo/Bar"));
+        assert!(!is_valid_service_name("Foo\nBar"));
     }
 }

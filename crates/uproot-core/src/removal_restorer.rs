@@ -34,8 +34,8 @@ use crate::environment_path;
 use crate::firewall::{Firewall, FirewallRuleInfo, WindowsFirewall};
 use crate::leftover_item::LeftoverKind;
 use crate::leftover_remover::{
-    RemovalStatus, com_error, error_message, is_access_denied, is_not_found, path_value, split_task_path, task_service,
-    text_value,
+    RemovalStatus, com_error, error_message, is_access_denied, is_not_found, is_valid_service_name, path_value,
+    split_task_path, task_service, text_value,
 };
 use crate::leftover_safety::{self, LeftoverSafety};
 use crate::path_rules;
@@ -152,14 +152,19 @@ impl RemovalHistory {
 
     /// The removal backed up in `folder`, if its manifest can be read.
     pub fn read(folder: &str) -> Option<RemovalRecord> {
-        let file = win::join(folder, removal_backup::MANIFEST_NAME);
+        let full_folder = win::full_path(folder)?;
+        if !plain_dir_exists(&full_folder) {
+            return None;
+        }
+
+        let file = win::join(&full_folder, removal_backup::MANIFEST_NAME);
         if !plain_file_exists(&file) {
             return None;
         }
 
         let text = reg_file::decode(&fs::read(&file).ok()?);
         let manifest = RemovalManifest::from_json(&text).ok()??;
-        Some(RemovalRecord::new(folder, manifest))
+        Some(RemovalRecord::new(full_folder, manifest))
     }
 
     /// A record by folder name, "latest", or a unique prefix of the name.
@@ -527,7 +532,7 @@ impl<'a> RemovalRestorer<'a> {
     /// program the restored ImagePath would run. Windows loads it at the next restart.
     fn restore_service(&self, record: &RemovalRecord, item: &ManifestItem) -> io::Result<RestoreOutcome> {
         let name = item.path.as_str();
-        if name.trim().is_empty() || name.contains('\\') || name.contains('/') {
+        if !is_valid_service_name(name) {
             return Ok(refuse(item, "Not a valid service name."));
         }
 
@@ -717,13 +722,25 @@ fn plain_file_exists(path: &str) -> bool {
     })
 }
 
+/// True for a real (non-reparse-point) directory.
+fn plain_dir_exists(path: &str) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| {
+        let a = m.file_attributes();
+        a & FILE_ATTRIBUTE_DIRECTORY != 0 && a & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    })
+}
+
 /// The backup file for an item, which must be a real file inside its backup folder with no
-/// symbolic links or junctions anywhere along the relative path.
+/// symbolic links or junctions at the root or anywhere along the relative path.
 fn backup_file(record: &RemovalRecord, item: &ManifestItem) -> Option<String> {
     let backup = item.backup.as_deref()?;
 
     let root = win::full_path(&record.folder)?;
     let root_trimmed = root.trim_end_matches('\\');
+    if !plain_dir_exists(root_trimmed) {
+        return None;
+    }
+
     let folder = format!("{root_trimmed}\\");
     let combined = if is_rooted(backup) { backup.to_string() } else { format!("{folder}{backup}") };
     let file = win::full_path(&combined)?;

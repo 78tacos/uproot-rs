@@ -3,10 +3,10 @@ resolver = "3"
 members = ["crates/uproot-core", "crates/uproot-cli", "crates/uproot-egui"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/LCMS-Foundation/uproot-rs"
+repository = "https://github.com/78tacos/uproot-rs"
 
 [workspace.dependencies]
 uproot-core = { path = "crates/uproot-core" }

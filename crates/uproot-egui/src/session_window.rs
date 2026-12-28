@@ -457,9 +457,7 @@ fn open_location(state: &mut SessionState, index: usize) {
         LeftoverKind::Folder if path.is_dir() => {
             std::process::Command::new("explorer.exe").arg(&item.path).spawn().map(|_| ())
         }
-        LeftoverKind::File if path.is_file() => {
-            std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", item.path)).spawn().map(|_| ())
-        }
+        LeftoverKind::File if path.is_file() => reveal_file(&item.path),
         LeftoverKind::RegistryKey | LeftoverKind::RegistryValue | LeftoverKind::PathEntry => {
             if let Some(key) = &item.registry_key {
                 crate::app::open_registry_editor_at(key);
@@ -474,6 +472,39 @@ fn open_location(state: &mut SessionState, index: usize) {
 
     if let Err(error) = result {
         state.status = format!("Could not open it: {error}");
+    }
+}
+
+/// Reveals a file in Explorer using SHOpenFolderAndSelectItems so paths containing spaces, commas,
+/// or quotes open reliably; falls back to opening the parent folder.
+fn reveal_file(file_path: &str) -> std::io::Result<()> {
+    if try_open_folder_and_select_item(file_path) {
+        return Ok(());
+    }
+    if let Some(parent) = std::path::Path::new(file_path).parent().filter(|p| p.is_dir()) {
+        std::process::Command::new("explorer.exe").arg(parent).spawn().map(|_| ())?;
+    }
+    Ok(())
+}
+
+fn try_open_folder_and_select_item(path: &str) -> bool {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+    use windows::Win32::UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName};
+    use windows::core::PCWSTR;
+
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    unsafe {
+        let com_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let mut pidl = std::ptr::null_mut();
+        let ok = SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None).is_ok() && !pidl.is_null() && {
+            let selected = SHOpenFolderAndSelectItems(pidl, None, 0).is_ok();
+            CoTaskMemFree(Some(pidl as _));
+            selected
+        };
+        if com_init {
+            CoUninitialize();
+        }
+        ok
     }
 }
 

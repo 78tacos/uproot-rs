@@ -1,0 +1,127 @@
+name: CI and Release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (must already exist), e.g. v0.2.0'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --workspace
+
+  release:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches Cargo.toml version
+        shell: pwsh
+        run: |
+          $tag = '${{ github.event.inputs.tag || github.ref_name }}'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ($tag -ne "v$version") { throw "Tag $tag does not match Cargo.toml version $version" }
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          $dist = "dist"
+          $stage = "stage"
+          New-Item -ItemType Directory -Force -Path $dist, $stage | Out-Null
+
+          Copy-Item "target/release/Uproot.exe" "$stage/Uproot.exe"
+          Copy-Item "target/release/uproot.exe" "$stage/uproot.com"
+
+          $zip = "$dist/uproot-rs-$env:VERSION-win-x64.zip"
+          Compress-Archive -Path "$stage/Uproot.exe", "$stage/uproot.com" -DestinationPath $zip -Force
+
+          Copy-Item "target/release/Uproot.exe" "$dist/Uproot.exe"
+          Copy-Item "target/release/uproot.exe" "$dist/uproot.exe"
+
+          $assets = @(
+            "$dist/uproot-rs-$env:VERSION-win-x64.zip",
+            "$dist/Uproot.exe",
+            "$dist/uproot.exe"
+          )
+          $lines = foreach ($asset in $assets) {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $asset)"
+          }
+          $lines | Out-File -FilePath "$dist/SHA256SUMS.txt" -Encoding utf8
+
+          $notes = @"
+          ## Downloads
+
+          | File | What it is |
+          |---|---|
+          | ``uproot-rs-$env:VERSION-win-x64.zip`` | Portable bundle containing ``Uproot.exe`` (GUI) and ``uproot.com`` (CLI) |
+          | ``Uproot.exe`` | Standalone egui desktop app |
+          | ``uproot.exe`` | Standalone CLI |
+
+          A portable copy containing ``Uproot.exe`` and ``uproot.com`` can install itself with **Install for everyone…** or ``uproot self-install``.
+
+          The binaries are not code-signed, so Windows SmartScreen may warn before the first run.
+
+          ## Checksums (SHA-256)
+
+          ``````
+          $($lines -join "`n")
+          ``````
+          "@
+          $notes | Out-File -FilePath "release-notes.md" -Encoding utf8
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:TAG
+          $assets = @(
+            "dist/uproot-rs-$env:VERSION-win-x64.zip",
+            "dist/Uproot.exe",
+            "dist/uproot.exe",
+            "dist/SHA256SUMS.txt"
+          )
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "uproot-rs $tag" --notes-file release-notes.md --verify-tag
+          }
