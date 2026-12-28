@@ -241,6 +241,10 @@ fn account_name(sid: &str) -> Option<String> {
 
 // ---- Loading hives ------------------------------------------------------------------------
 
+fn enable_hive_privileges(enable: impl Fn(&str) -> bool) -> bool {
+    enable("SeBackupPrivilege") && enable("SeRestorePrivilege")
+}
+
 /// Hives loaded for a piece of work, unloaded again when this is dropped.
 #[derive(Default)]
 pub struct HiveMounts {
@@ -255,13 +259,28 @@ impl HiveMounts {
 
     /// Takes responsibility for unloading a hive something else left mounted.
     fn adopt(&mut self, mount_name: &str) {
-        if elevation::is_current_process_elevated() && !self.loaded.iter().any(|l| eq_ic(l, mount_name)) {
-            self.loaded.push(mount_name.to_string());
+        self.adopt_with(mount_name, elevation::is_current_process_elevated, enable_privilege);
+    }
+
+    fn adopt_with(
+        &mut self,
+        mount_name: &str,
+        is_elevated: impl FnOnce() -> bool,
+        enable: impl Fn(&str) -> bool,
+    ) {
+        if !is_elevated() || self.loaded.iter().any(|l| eq_ic(l, mount_name)) {
+            return;
         }
+        // RegUnLoadKeyW requires both privileges in the process token even when another run
+        // loaded the hive originally.
+        if !enable_hive_privileges(enable) {
+            return;
+        }
+        self.loaded.push(mount_name.to_string());
     }
 
     fn try_load(&mut self, mount_name: &str, hive_file: &str) -> bool {
-        if !enable_privilege("SeBackupPrivilege") || !enable_privilege("SeRestorePrivilege") {
+        if !enable_hive_privileges(enable_privilege) {
             return false;
         }
 
@@ -275,25 +294,65 @@ impl HiveMounts {
         self.loaded.push(mount_name.to_string());
         true
     }
+
+    /// Re-asserts privileges and attempts to unload all tracked hives, keeping any that remain
+    /// loaded so a later call can retry.
+    fn unload_all_with(
+        &mut self,
+        enable: impl Fn(&str) -> bool,
+        unload_key: impl Fn(&str) -> bool,
+        still_loaded: impl Fn(&str) -> bool,
+        retry_delay: impl Fn(),
+    ) {
+        if self.loaded.is_empty() {
+            return;
+        }
+
+        // Re-assert both privileges before unloading in case any adopted or previously loaded
+        // hive needs them enabled in the current process token. Even if re-asserting fails,
+        // attempt once in case the token already holds the privileges, and keep any hive that
+        // stays loaded so a later unload attempt can retry.
+        let privileges_enabled = enable_hive_privileges(enable);
+        let max_attempts = if privileges_enabled { 5 } else { 1 };
+
+        let mut i = self.loaded.len();
+        while i > 0 {
+            i -= 1;
+            let mount_name = self.loaded[i].clone();
+            let mut unloaded = !still_loaded(&mount_name);
+
+            for attempt in 0..max_attempts {
+                if unloaded {
+                    break;
+                }
+                if unload_key(&mount_name) || !still_loaded(&mount_name) {
+                    unloaded = true;
+                    break;
+                }
+                if attempt + 1 < max_attempts {
+                    retry_delay();
+                }
+                unloaded = !still_loaded(&mount_name);
+            }
+
+            if unloaded {
+                self.loaded.remove(i);
+            }
+        }
+    }
 }
 
 impl Drop for HiveMounts {
     fn drop(&mut self) {
-        for mount_name in &self.loaded {
-            // Every handle into the hive must be closed before it will unload; give any still
-            // being released a moment before retrying.
-            for _ in 0..5 {
-                if !is_loaded(mount_name) {
-                    break;
-                }
+        self.unload_all_with(
+            enable_privilege,
+            |mount_name| {
                 let name = win::wide(mount_name);
-                if unsafe { RegUnLoadKeyW(HKEY_USERS, PCWSTR(name.as_ptr())) } == ERROR_SUCCESS {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(200));
-            }
-        }
-        self.loaded.clear();
+                unsafe { RegUnLoadKeyW(HKEY_USERS, PCWSTR(name.as_ptr())) == ERROR_SUCCESS }
+            },
+            is_loaded,
+            || thread::sleep(Duration::from_millis(200)),
+        );
     }
 }
 
@@ -431,5 +490,37 @@ mod tests {
     #[test]
     fn user_profile_replacement_ignores_case() {
         assert_eq!(replace_ic(r"%userprofile%\Docs", "%USERPROFILE%", r"C:\Users\x"), r"C:\Users\x\Docs");
+    }
+
+    #[test]
+    fn adopt_requires_backup_and_restore_privileges() {
+        let mut mounts = HiveMounts::default();
+        mounts.adopt_with("Uproot_S-1-5-21-1-2-3-1001", || true, |name| name == "SeBackupPrivilege");
+        assert!(mounts.loaded().is_empty());
+
+        mounts.adopt_with("Uproot_S-1-5-21-1-2-3-1001", || true, |_| true);
+        assert_eq!(mounts.loaded(), &["Uproot_S-1-5-21-1-2-3-1001".to_string()]);
+        mounts.loaded.clear();
+    }
+
+    #[test]
+    fn unload_all_retries_once_without_privileges_and_retains_loaded_hives() {
+        let mut mounts = HiveMounts { loaded: vec!["Uproot_S-1-5-21-1-2-3-1001".into()], profiles: Vec::new() };
+        let attempts = std::cell::Cell::new(0);
+
+        mounts.unload_all_with(
+            |_| false,
+            |_| {
+                attempts.set(attempts.get() + 1);
+                false
+            },
+            |_| true,
+            || {},
+        );
+        assert_eq!(attempts.get(), 1);
+        assert_eq!(mounts.loaded(), &["Uproot_S-1-5-21-1-2-3-1001".to_string()]);
+
+        mounts.unload_all_with(|_| true, |_| true, |_| false, || {});
+        assert!(mounts.loaded().is_empty());
     }
 }

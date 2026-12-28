@@ -477,7 +477,7 @@ impl<'a> Run<'a> {
         // Files and folders: remaining, unshared items, collapsed to the highest folder that holds
         // nothing but this product's files. A file SharedDLLs still counts for another program was
         // kept by Windows Installer on purpose, and is kept here too.
-        let shared_dlls = shared_dlls::read();
+        let shared_dlls = self.context.shared_dll_counts.clone().unwrap_or_else(shared_dlls::read);
         let own_uses = if self.options.program_still_installed { 1 } else { 0 };
 
         let mut files = IcSet::default();
@@ -749,7 +749,22 @@ impl<'a> Run<'a> {
     fn inno_log(&mut self) -> StepResult {
         let Some(log) = self.target.analysis.as_ref().and_then(|a| a.inno.as_ref()) else { return Ok(()) };
 
-        let reason = "Recorded in the program's Inno Setup log as installed by it.";
+        let shared_dlls = self.context.shared_dll_counts.clone().unwrap_or_else(shared_dlls::read);
+        let own_uses = if self.options.program_still_installed { 1 } else { 0 };
+
+        let (confidence, mode, reason) = if log.parsed_records {
+            (
+                LeftoverConfidence::Certain,
+                ScanMode::Safe,
+                "Recorded in the program's Inno Setup log as installed by it.",
+            )
+        } else {
+            (
+                LeftoverConfidence::Possible,
+                ScanMode::Moderate,
+                "Mentioned in the program's Inno Setup log, whose record types could not be decoded. Check that it belongs to the program before removing it.",
+            )
+        };
 
         for path in &log.files {
             if let Some(install) = self.target.install_location.as_deref()
@@ -760,11 +775,19 @@ impl<'a> Run<'a> {
 
             let owner = self.owner_for_path(path);
             if Path::new(path).is_file() {
-                self.add_file(path, LeftoverConfidence::Certain, ScanMode::Safe, reason, owner);
+                if shared_dlls.is_in_use_by_others(path, own_uses) {
+                    self.shared_dlls_kept += 1;
+                    continue;
+                }
+                self.add_file(path, confidence, mode, reason, owner);
             } else if Path::new(path).is_dir() {
                 let reason = format!("{reason} Removed only if empty.");
-                self.add_folder(path, LeftoverConfidence::Certain, ScanMode::Safe, reason, owner, true, None);
+                self.add_folder(path, confidence, mode, reason, owner, true, None);
             }
+        }
+
+        if log.registry_keys.is_empty() {
+            return Ok(());
         }
 
         // The log does not say which hive a key was in, so try the one the program was registered
@@ -1133,10 +1156,14 @@ impl<'a> Run<'a> {
 
     fn shortcuts(&mut self) -> StepResult {
         let target = self.target;
-        let icon_group = target.program.value("Inno Setup: Icon Group").map(str::to_string);
+        let icon_group = valid_icon_group(target.program.value("Inno Setup: Icon Group")).map(str::to_string);
 
         for scope in self.context.all_scopes() {
-            for root in &scope.shortcut_folders {
+            let mut shortcut_roots = IcSet::default();
+            for root in scope.start_menu_folders.iter().chain(scope.shortcut_folders.iter()) {
+                if !shortcut_roots.insert(root) {
+                    continue;
+                }
                 if !Path::new(root).is_dir() {
                     continue;
                 }
@@ -1187,8 +1214,15 @@ impl<'a> Run<'a> {
                     }
                     self.add(item);
                 }
+            }
 
-                // Start menu folders named after the program or its publisher.
+            // Start menu folders named after the program or its publisher — never Desktop or Quick Launch.
+            for root in &scope.start_menu_folders {
+                if !Path::new(root).is_dir() {
+                    continue;
+                }
+                self.cancel.check()?;
+
                 for folder in directories(root) {
                     let name = win::file_name(&folder);
                     let owner = scope.owner.clone();
@@ -1615,28 +1649,38 @@ impl<'a> Run<'a> {
     fn type_libraries(&mut self, type_lib_root: &RegistryLocation, owner: Option<String>) {
         for library in subkey_names_of(type_lib_root) {
             let location = type_lib_root.child(&library);
-            let mut found = false;
+            let mut versions = Vec::new();
 
-            for version in subkey_names_of(&location) {
-                let version_key = location.child(&version);
-                for locale in subkey_names_of(&version_key) {
-                    for platform in ["win32", "win64"] {
-                        let value = version_key
-                            .child(&locale)
-                            .child(platform)
-                            .open()
-                            .and_then(|key| reg_value::get_string(&key, ""));
-                        if self.points_into_program(value.as_deref()) {
-                            found = true;
-                        }
+            for version_name in subkey_names_of(&location) {
+                let version_key = location.child(&version_name);
+                let mut locales = Vec::new();
+
+                for locale_name in subkey_names_of(&version_key) {
+                    // FLAGS and HELPDIR are version-level metadata, not locale containers.
+                    if eq_ic(&locale_name, "FLAGS") || eq_ic(&locale_name, "HELPDIR") {
+                        continue;
                     }
+
+                    let locale_key = version_key.child(&locale_name);
+                    let mut platforms = Vec::new();
+
+                    for platform_name in subkey_names_of(&locale_key) {
+                        let path =
+                            locale_key.child(&platform_name).open().and_then(|key| reg_value::get_string(&key, ""));
+                        platforms.push(TypeLibPlatform { name: platform_name, path });
+                    }
+
+                    locales.push(TypeLibLocale { name: locale_name, platforms });
                 }
+
+                versions.push(TypeLibVersion { name: version_name, locales });
             }
 
-            if found {
+            let removals = select_type_library_removals(&location, &versions, |p| self.points_into_program(p));
+            for removal in removals {
                 let reason = "A type library registered from the program's folder.";
                 self.add_key(
-                    &location,
+                    &removal,
                     LeftoverConfidence::Certain,
                     ScanMode::Moderate,
                     reason,
@@ -2633,6 +2677,114 @@ fn files_matching(root: &str, extension: &str, depth: usize) -> Vec<String> {
 
 fn subkey_names_of(location: &RegistryLocation) -> Vec<String> {
     location.open().map(|key| reg_value::subkey_names(&key)).unwrap_or_default()
+}
+
+/// Validates an "Inno Setup: Icon Group" folder name before matching it inside Start Menu
+/// Programs. Rejects empty values, path separators, and generic names so an installer's Icon Group
+/// cannot claim standard or unrelated folders.
+pub(crate) fn valid_icon_group(value: Option<&str>) -> Option<&str> {
+    let trimmed = value?.trim();
+    if trimmed.is_empty() || trimmed.contains(['\\', '/']) || program_names::is_generic(Some(trimmed)) {
+        return None;
+    }
+    Some(trimmed)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TypeLibPlatform {
+    pub(crate) name: String,
+    pub(crate) path: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TypeLibLocale {
+    pub(crate) name: String,
+    pub(crate) platforms: Vec<TypeLibPlatform>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TypeLibVersion {
+    pub(crate) name: String,
+    pub(crate) locales: Vec<TypeLibLocale>,
+}
+
+/// Chooses which registry keys under a `TypeLib\{GUID}` tree belong to the program.
+/// Offers the entire `TypeLib\{GUID}` key only when every version, locale and platform subkey
+/// beneath it points into the program; otherwise narrows removal to the specific version, locale
+/// or platform (`win32`/`win64`) subkeys that belong to it.
+pub(crate) fn select_type_library_removals(
+    library_key: &RegistryLocation,
+    versions: &[TypeLibVersion],
+    points_into_program: impl Fn(Option<&str>) -> bool,
+) -> Vec<RegistryLocation> {
+    fn is_platform_key(name: &str) -> bool {
+        eq_ic(name, "win32") || eq_ic(name, "win64")
+    }
+
+    if versions.is_empty() {
+        return Vec::new();
+    }
+
+    let mut version_states = Vec::with_capacity(versions.len());
+    for version in versions {
+        let mut locale_states = Vec::with_capacity(version.locales.len());
+        for locale in &version.locales {
+            let mut any_ours = false;
+            let mut all_ours = !locale.platforms.is_empty();
+
+            for platform in &locale.platforms {
+                if is_platform_key(&platform.name) && points_into_program(platform.path.as_deref()) {
+                    any_ours = true;
+                } else {
+                    all_ours = false;
+                }
+            }
+
+            locale_states.push((locale, all_ours, any_ours));
+        }
+
+        let version_any_ours = locale_states.iter().any(|(_, _, any)| *any);
+        let version_all_ours = !locale_states.is_empty() && locale_states.iter().all(|(_, all, _)| *all);
+        version_states.push((version, version_all_ours, version_any_ours, locale_states));
+    }
+
+    if !version_states.iter().any(|(_, _, any, _)| *any) {
+        return Vec::new();
+    }
+    if version_states.iter().all(|(_, all, _, _)| *all) {
+        return vec![library_key.clone()];
+    }
+
+    let mut removals = Vec::new();
+    for (version, version_all_ours, version_any_ours, locale_states) in version_states {
+        if !version_any_ours {
+            continue;
+        }
+        let version_key = library_key.child(&version.name);
+        if version_all_ours {
+            removals.push(version_key);
+            continue;
+        }
+
+        for (locale, locale_all_ours, locale_any_ours) in locale_states {
+            if !locale_any_ours {
+                continue;
+            }
+            let locale_key = version_key.child(&locale.name);
+            if locale_all_ours {
+                removals.push(locale_key);
+                continue;
+            }
+
+            for platform in &locale.platforms {
+                if is_platform_key(&platform.name) && points_into_program(platform.path.as_deref()) {
+                    removals.push(locale_key.child(&platform.name));
+                }
+            }
+        }
+    }
+
+    removals
 }
 
 fn file_size(path: &str) -> Option<u64> {

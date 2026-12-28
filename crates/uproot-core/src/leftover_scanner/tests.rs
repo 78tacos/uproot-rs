@@ -178,7 +178,7 @@ impl Fixture {
                 owner: Some("tester".into()),
                 profile_root: Some(self.profile()),
                 data_folders: vec![self.roaming(), self.local()],
-                shortcut_folders: vec![self.start_menu()],
+                start_menu_folders: vec![self.start_menu()],
                 temp_folders: vec![self.temp()],
                 software_keys: vec![self.user()],
                 run_keys: vec![self.run_key()],
@@ -677,4 +677,86 @@ fn guids_are_recognised_as_registrations() {
     assert!(!is_braced_guid("{23170F69-40C1-278A-1000-00010002000}"));
     assert!(!is_braced_guid("23170F69-40C1-278A-1000-000100020000xx"));
     assert!(!is_braced_guid("{23170F69x40C1-278A-1000-000100020000}"));
+}
+
+#[test]
+fn valid_icon_group_rejects_empty_separators_and_generic_names() {
+    assert_eq!(valid_icon_group(None), None);
+    assert_eq!(valid_icon_group(Some("   ")), None);
+    assert_eq!(valid_icon_group(Some(r"Foo\Bar")), None);
+    assert_eq!(valid_icon_group(Some("Foo/Bar")), None);
+    assert_eq!(valid_icon_group(Some("Tools")), None);
+    assert_eq!(valid_icon_group(Some("  Contoso Widget  ")), Some("Contoso Widget"));
+}
+
+#[test]
+fn select_type_library_removals_narrows_shared_typelibs() {
+    let lib = RegistryLocation::machine(r"SOFTWARE\Classes\TypeLib\{11111111-1111-1111-1111-111111111111}");
+    let versions = vec![
+        TypeLibVersion {
+            name: "1.0".into(),
+            locales: vec![TypeLibLocale {
+                name: "0".into(),
+                platforms: vec![
+                    TypeLibPlatform { name: "win32".into(), path: Some(r"C:\Ours\a.tlb".into()) },
+                    TypeLibPlatform { name: "win64".into(), path: Some(r"C:\Other\b.tlb".into()) },
+                ],
+            }],
+        },
+        TypeLibVersion {
+            name: "2.0".into(),
+            locales: vec![TypeLibLocale {
+                name: "0".into(),
+                platforms: vec![TypeLibPlatform { name: "win64".into(), path: Some(r"C:\Ours\v2.tlb".into()) }],
+            }],
+        },
+    ];
+
+    let removals =
+        select_type_library_removals(&lib, &versions, |p| p.is_some_and(|s| crate::text::starts_with_ic(s, r"C:\Ours\")));
+    assert_eq!(removals, vec![lib.child(r"1.0\0\win32"), lib.child("2.0")]);
+}
+
+#[test]
+fn desktop_folder_named_after_program_is_not_offered_as_start_menu_folder() {
+    let fixture = Fixture::new();
+    let desktop = win::join(&fixture.profile(), "Desktop");
+    let desktop_folder = win::join(&desktop, "Contoso Widget");
+    std::fs::create_dir_all(&desktop_folder).unwrap();
+
+    let mut context = fixture.context();
+    context.profiles[0].shortcut_folders.push(desktop);
+
+    let result = fixture.scan_with(&context, &fixture.safety(), &fixture.target(), ScanMode::Expert);
+    assert!(result.items.iter().all(|i| !eq_ic(&i.path, &desktop_folder)));
+}
+
+#[test]
+fn inno_log_respects_shared_dlls_and_downgrades_unparsed_records() {
+    let fixture = Fixture::new();
+    let shared_file = win::join(&fixture.roaming(), "shared.dll");
+    let own_file = win::join(&fixture.roaming(), "own.dll");
+    std::fs::create_dir_all(fixture.roaming()).unwrap();
+    std::fs::write(&shared_file, b"shared").unwrap();
+    std::fs::write(&own_file, b"own").unwrap();
+
+    let mut context = fixture.context();
+    context.shared_dll_counts =
+        Some(crate::shared_dlls::SharedDllCounts::from_pairs([(shared_file.clone(), 1)]));
+
+    let mut analysis = UninstallerProfile::bare(fixture.program());
+    analysis.install_location = Some(fixture.install_folder());
+    analysis.inno = Some(crate::inno_setup_log::InnoSetupLog {
+        parsed_records: false,
+        files: vec![shared_file.clone(), own_file.clone()],
+        ..Default::default()
+    });
+    let target = UninstallTarget::from_analysis(analysis);
+
+    let result = fixture.scan_with(&context, &fixture.safety(), &target, ScanMode::Moderate);
+
+    assert!(result.items.iter().all(|i| !eq_ic(&i.path, &shared_file)));
+    let own = result.items.iter().find(|i| eq_ic(&i.path, &own_file)).expect("own file should be offered");
+    assert_eq!(own.confidence, LeftoverConfidence::Possible);
+    assert_eq!(own.mode, ScanMode::Moderate);
 }
