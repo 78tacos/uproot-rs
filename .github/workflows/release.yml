@@ -57,29 +57,36 @@ jobs:
           "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Build release binaries
-        run: cargo build --release --workspace
-
-      - name: Package release assets
+      - name: Build and package release binaries
         shell: pwsh
         run: |
           $dist = "dist"
           $stage = "stage"
           New-Item -ItemType Directory -Force -Path $dist, $stage | Out-Null
 
-          Copy-Item "target/release/Uproot.exe" "$stage/Uproot.exe"
-          Copy-Item "target/release/uproot.exe" "$stage/uproot.com"
+          # Build separately because Uproot.exe (GUI) and uproot.exe (CLI) collide on
+          # Windows' case-insensitive NTFS filesystem if built into target/release at once.
+          cargo build --release -p uproot-egui
+          if ($LASTEXITCODE -ne 0) { throw "uproot-egui release build failed" }
+          Copy-Item "target/release/Uproot.exe" "$stage/Uproot.exe" -Force
+          Copy-Item "target/release/Uproot.exe" "$dist/Uproot.exe" -Force
+
+          cargo build --release -p uproot-cli
+          if ($LASTEXITCODE -ne 0) { throw "uproot-cli release build failed" }
+          Copy-Item "target/release/uproot.exe" "$stage/uproot.com" -Force
+          Copy-Item "target/release/uproot.exe" "$dist/uproot.com" -Force
+
+          $guiHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$stage/Uproot.exe").Hash
+          $cliHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$stage/uproot.com").Hash
+          if ($guiHash -eq $cliHash) { throw "GUI and CLI binaries are identical — NTFS name collision!" }
 
           $zip = "$dist/uproot-rs-$env:VERSION-win-x64.zip"
           Compress-Archive -Path "$stage/Uproot.exe", "$stage/uproot.com" -DestinationPath $zip -Force
 
-          Copy-Item "target/release/Uproot.exe" "$dist/Uproot.exe"
-          Copy-Item "target/release/uproot.exe" "$dist/uproot.exe"
-
           $assets = @(
             "$dist/uproot-rs-$env:VERSION-win-x64.zip",
             "$dist/Uproot.exe",
-            "$dist/uproot.exe"
+            "$dist/uproot.com"
           )
           $lines = foreach ($asset in $assets) {
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
@@ -94,7 +101,7 @@ jobs:
           |---|---|
           | ``uproot-rs-$env:VERSION-win-x64.zip`` | Portable bundle containing ``Uproot.exe`` (GUI) and ``uproot.com`` (CLI) |
           | ``Uproot.exe`` | Standalone egui desktop app |
-          | ``uproot.exe`` | Standalone CLI |
+          | ``uproot.com`` | Standalone CLI (type ``uproot`` in a shell) |
 
           A portable copy containing ``Uproot.exe`` and ``uproot.com`` can install itself with **Install for everyone…** or ``uproot self-install``.
 
@@ -117,7 +124,7 @@ jobs:
           $assets = @(
             "dist/uproot-rs-$env:VERSION-win-x64.zip",
             "dist/Uproot.exe",
-            "dist/uproot.exe",
+            "dist/uproot.com",
             "dist/SHA256SUMS.txt"
           )
           if (gh release view $tag 2>$null) {
