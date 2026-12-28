@@ -1077,7 +1077,7 @@ fn registry_root(root: i32, key: &str, per_machine: bool) -> Option<RegistryLoca
 mod tests {
     use super::*;
 
-    const UNKNOWN_PRODUCT: &str = "{00000000-0000-0000-0000-000000000000}";
+    const UNKNOWN_PRODUCT: &str = "{A7B3C9D1-E2F4-4A5B-8C6D-7E8F9A0B1C2D}";
 
     #[test]
     fn msi_registry_key_paths_decode() {
