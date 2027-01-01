@@ -2,12 +2,13 @@
 //! the right.
 
 use eframe::egui::{
-    self, Align, CornerRadius, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, UiBuilder, Vec2,
+    self, Align, Color32, CornerRadius, CursorIcon, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
 };
 use uproot_core::elevation::AccountContext;
 use uproot_core::installed_program::short_account;
 use uproot_core::program_owner;
+use uproot_core::sizes;
 
 use crate::app::{Action, UprootApp};
 use crate::programs::{self, SORTS, finding_style};
@@ -66,6 +67,17 @@ pub fn show(app: &mut UprootApp, ui: &mut Ui) -> Vec<Action> {
             }
         },
     );
+
+    if !app.programs.cart_rows().is_empty() {
+        Panel::bottom("cart-bar")
+            .frame(
+                Frame::new()
+                    .fill(p.surface_panel)
+                    .stroke(Stroke::new(1.0, p.divider))
+                    .inner_margin(Margin::symmetric(18, 10)),
+            )
+            .show(ui, |ui| cart_bar(app, ui, &mut actions));
+    }
 
     Panel::right("detail")
         .resizable(true)
@@ -196,6 +208,8 @@ fn list(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
         for visible_index in range {
             let row_index = app.programs.visible[visible_index];
             let selected = app.programs.selected.contains(&row_index);
+            let row_id = app.programs.rows[row_index].id().to_string();
+            let in_cart = app.programs.cart_contains(&row_id);
 
             let width = ui.available_width();
             let (outer, _) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::hover());
@@ -213,18 +227,56 @@ fn list(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
             } else {
                 p.surface_row
             };
-            let stroke = if selected { Stroke::new(1.0, p.accent) } else { Stroke::NONE };
+            let stroke = if selected {
+                Stroke::new(1.0, p.accent)
+            } else if in_cart {
+                Stroke::new(1.0, p.accent.gamma_multiply(0.45))
+            } else {
+                Stroke::NONE
+            };
             ui.painter().rect(card, CornerRadius::same(7), fill, stroke, StrokeKind::Inside);
 
-            let row = &app.programs.rows[row_index];
             let inner = card.shrink2(Vec2::new(12.0, 9.0));
-            ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| {
+            let cart_width = if in_cart { 82.0 } else { 66.0 };
+            let cart_rect = egui::Rect::from_min_max(
+                egui::pos2(inner.right() - cart_width, inner.top()),
+                egui::pos2(inner.right(), inner.top() + 24.0),
+            );
+            let cart_resp = ui.interact(cart_rect, ui.make_persistent_id(("program-cart", row_index)), Sense::click());
+            let cart_label = if in_cart { "✓ In cart" } else { "+ Cart" };
+            let cart_tip = if in_cart {
+                "Remove from the uninstall cart."
+            } else {
+                "Add to the uninstall cart without changing your selection or filters."
+            };
+            cart_resp.widget_info(|| {
+                let text = if in_cart { format!("Remove {name} from cart") } else { format!("Add {name} to cart") };
+                egui::WidgetInfo::labeled(egui::Role::Button, true, text)
+            });
+
+            let (cart_fill, cart_stroke, cart_fg) = if in_cart {
+                let (bg, fg) = p.tone(Tone::Info);
+                (
+                    if cart_resp.hovered() { p.row_selected } else { bg },
+                    Stroke::new(1.0, p.accent.gamma_multiply(0.6)),
+                    fg,
+                )
+            } else if cart_resp.hovered() {
+                (p.row_action_bg, Stroke::new(1.0, p.accent), p.text_primary)
+            } else {
+                (Color32::TRANSPARENT, Stroke::new(1.0, p.divider), p.text_secondary)
+            };
+            let text_area = egui::Rect::from_min_max(inner.min, egui::pos2(cart_rect.left() - 8.0, inner.bottom()));
+            let row = &app.programs.rows[row_index];
+            ui.scope_builder(UiBuilder::new().max_rect(text_area).layout(Layout::top_down(Align::Min)), |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 widgets::h2(ui, row.name());
                 ui.add(
                     egui::Label::new(RichText::new(&row.summary).size(theme::CAPTION).color(p.text_muted)).truncate(),
                 );
-                ui.add_space(4.0);
+            });
+            let chips_area = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + 44.0), inner.max);
+            ui.scope_builder(UiBuilder::new().max_rect(chips_area).layout(Layout::top_down(Align::Min)), |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     ui.spacing_mut().interact_size.y = 0.0;
@@ -234,7 +286,23 @@ fn list(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                 });
             });
 
-            if response.clicked() {
+            ui.painter().rect(cart_rect, CornerRadius::same(5), cart_fill, cart_stroke, StrokeKind::Inside);
+            ui.painter().text(
+                cart_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                cart_label,
+                egui::FontId::new(11.5, theme::semibold()),
+                cart_fg,
+            );
+            if cart_resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let cart_clicked = cart_resp.on_hover_text(cart_tip).clicked();
+            if cart_clicked {
+                actions.push(Action::ToggleCart(row_id.clone()));
+            }
+
+            if response.clicked() && !cart_clicked {
                 let modifiers = ui.input(|i| i.modifiers);
                 app.programs.click(visible_index, modifiers.command, modifiers.shift);
             }
@@ -252,6 +320,10 @@ fn list(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                         actions.push(Action::UninstallSelected);
                         ui.close();
                     }
+                    if ui.button(format!("Add {count} selected to cart")).clicked() {
+                        actions.push(Action::AddSelectedToCart);
+                        ui.close();
+                    }
                     return;
                 }
                 let analysed = app.programs.analysis_of_selected().is_some();
@@ -262,6 +334,11 @@ fn list(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
                 if ui.add_enabled(analysed, egui::Button::new("Remove leftovers only…")).clicked() {
                     actions.push(Action::Uninstall { leftovers_only: true });
+                    ui.close();
+                }
+                let toggle_label = if in_cart { "Remove from cart" } else { "Add to cart" };
+                if ui.button(toggle_label).clicked() {
+                    actions.push(Action::ToggleCart(row_id.clone()));
                     ui.close();
                 }
                 ui.separator();
@@ -318,10 +395,29 @@ fn detail(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                             .wrap(),
                         );
                         ui.add_space(8.0);
-                        let label = format!("Uninstall {} selected…", app.programs.selected.len());
-                        if widgets::button(ui, Kind::Primary, &label, !app.preparing_batch).clicked() {
-                            actions.push(Action::UninstallSelected);
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            let count = app.programs.selected.len();
+                            let label = format!("Uninstall {count} selected…");
+                            if widgets::button(ui, Kind::Primary, &label, !app.preparing_batch).clicked() {
+                                actions.push(Action::UninstallSelected);
+                            }
+                            let all_in_cart = app
+                                .programs
+                                .selected
+                                .iter()
+                                .all(|&i| app.programs.cart_contains(app.programs.rows[i].id()));
+                            let cart_label = if all_in_cart {
+                                format!("All {count} in cart")
+                            } else {
+                                format!("Add {count} to cart")
+                            };
+                            if widgets::button(ui, Kind::Ghost, &cart_label, !all_in_cart)
+                                .on_hover_text("Queue these programs in the uninstall cart so you can keep browsing.")
+                                .clicked()
+                            {
+                                actions.push(Action::AddSelectedToCart);
+                            }
+                        });
                     });
                 ui.add_space(14.0);
             }
@@ -331,7 +427,9 @@ fn detail(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
             widgets::caption(ui, &row.summary);
             ui.add_space(12.0);
 
-            ui.horizontal(|ui| {
+            let row_id = row.id().to_string();
+            let in_cart = app.programs.cart_contains(&row_id);
+            ui.horizontal_wrapped(|ui| {
                 let can_uninstall = analysis.is_some_and(|a| a.can_uninstall()) && !analyzing;
                 if widgets::button(ui, Kind::Primary, "Uninstall…", can_uninstall)
                     .on_hover_text(
@@ -341,6 +439,16 @@ fn detail(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                     .clicked()
                 {
                     actions.push(Action::Uninstall { leftovers_only: false });
+                }
+
+                let cart_text = if in_cart { "In cart ✓" } else { "Add to cart" };
+                let cart_tip = if in_cart {
+                    "Remove this program from the uninstall cart."
+                } else {
+                    "Queue this program in the uninstall cart so you can keep searching and uninstall several together."
+                };
+                if widgets::ghost(ui, cart_text).on_hover_text(cart_tip).clicked() {
+                    actions.push(Action::ToggleCart(row_id));
                 }
 
                 let can_scan = analysis.is_some_and(|a| a.program.is_registered) && !analyzing;
@@ -418,6 +526,121 @@ fn detail(app: &mut UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
             }
             ui.add_space(16.0);
+        });
+    });
+}
+
+fn cart_bar(app: &UprootApp, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let p = Palette::of(ui);
+    let rows = app.programs.cart_rows();
+    let count = rows.len();
+
+    if app.cart_open {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("UNINSTALL CART").size(10.5).family(theme::semibold()).color(p.text_muted));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                widgets::caption(ui, "Programs run in the order listed, then one leftover scan covers them all.");
+            });
+        });
+        ui.add_space(6.0);
+
+        ScrollArea::vertical().id_salt("cart-items").max_height(210.0).auto_shrink([false, true]).show(ui, |ui| {
+            for row in &rows {
+                let id = row.id().to_string();
+                let blocked = program_owner::why_not_here(&row.program);
+                Frame::new()
+                    .fill(p.surface_row)
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::ghost(ui, "Remove")
+                                    .on_hover_text("Take this program out of the cart.")
+                                    .clicked()
+                                {
+                                    actions.push(Action::RemoveFromCart(id.clone()));
+                                }
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Label::new(
+                                                RichText::new(row.name())
+                                                    .size(theme::BODY)
+                                                    .family(theme::semibold())
+                                                    .color(p.text_primary),
+                                            )
+                                            .sense(Sense::click()),
+                                        )
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text("Show this program in the list and inspect its uninstaller.")
+                                        .clicked()
+                                    {
+                                        actions.push(Action::InspectCartItem(id));
+                                    }
+                                    if let Some(reason) = blocked {
+                                        widgets::chip(ui, "Other account", Tone::Danger, &reason);
+                                    } else if row.uninstaller_missing {
+                                        widgets::chip(
+                                            ui,
+                                            "Uninstaller missing",
+                                            Tone::Warning,
+                                            "Only its leftovers will be scanned for, with nothing pre-selected.",
+                                        );
+                                    }
+                                    if let Some(kb) = row
+                                        .program
+                                        .estimated_size_kb
+                                        .and_then(|kb| u64::try_from(kb).ok())
+                                        .filter(|&kb| kb > 0)
+                                    {
+                                        widgets::chip(
+                                            ui,
+                                            &sizes::format(kb.saturating_mul(1024)),
+                                            Tone::Neutral,
+                                            "Estimated disk size.",
+                                        );
+                                    }
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&row.summary).size(theme::CAPTION).color(p.text_muted),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        });
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+    }
+
+    ui.horizontal(|ui| {
+        widgets::strong(ui, &app.programs.cart_summary());
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let uninstall_label = format!("Uninstall {count}…");
+            if widgets::button(ui, Kind::Primary, &uninstall_label, !app.preparing_batch)
+                .on_hover_text(
+                    "Examines every program in the cart, then opens one session to uninstall them in turn and scan for \
+                     leftovers.",
+                )
+                .clicked()
+            {
+                actions.push(Action::UninstallCart);
+            }
+            if widgets::ghost(ui, "Clear").clicked() {
+                actions.push(Action::ClearCart);
+            }
+            let toggle = if app.cart_open { "Hide cart" } else { "Review cart" };
+            if widgets::ghost(ui, toggle).clicked() {
+                actions.push(Action::ToggleCartPanel);
+            }
         });
     });
 }

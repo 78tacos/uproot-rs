@@ -38,6 +38,13 @@ pub enum Action {
     OpenInstallFolder,
     Uninstall { leftovers_only: bool },
     UninstallSelected,
+    ToggleCart(String),
+    AddSelectedToCart,
+    RemoveFromCart(String),
+    ClearCart,
+    ToggleCartPanel,
+    InspectCartItem(String),
+    UninstallCart,
     OpenRegistryEntry,
     CopyName,
     Export,
@@ -50,6 +57,8 @@ pub struct UprootApp {
     pub programs: Programs,
     pub status: String,
     pub loading: bool,
+    /// Whether the expanded uninstall cart drawer is open.
+    pub cart_open: bool,
     /// The program whose analysis is being read, by id.
     pub analyzing: Option<String>,
     analysis_cancel: Cancel,
@@ -81,6 +90,7 @@ impl UprootApp {
             programs: Programs::default(),
             status: "Loading installed programs…".into(),
             loading: false,
+            cart_open: false,
             analyzing: None,
             analysis_cancel: Cancel::new(),
             preparing_batch: false,
@@ -143,7 +153,13 @@ impl UprootApp {
             Message::StoreApps(result, previous) => {
                 self.programs.loading_store_apps = false;
                 match result {
-                    Ok(apps) => self.programs.add_store_apps(apps, previous.as_deref()),
+                    Ok(apps) => {
+                        self.programs.add_store_apps(apps, previous.as_deref());
+                        self.programs.prune_cart();
+                        if self.programs.cart_rows().is_empty() {
+                            self.cart_open = false;
+                        }
+                    }
                     Err(error) => self.status = format!("Could not list Microsoft Store apps: {error}"),
                 }
             }
@@ -221,6 +237,19 @@ impl UprootApp {
             Action::OpenInstallFolder => self.open_install_folder(),
             Action::Uninstall { leftovers_only } => self.request_session(leftovers_only),
             Action::UninstallSelected => self.uninstall_selected(),
+            Action::ToggleCart(id) => self.toggle_cart(&id),
+            Action::AddSelectedToCart => self.add_selected_to_cart(),
+            Action::RemoveFromCart(id) => self.remove_from_cart(&id),
+            Action::ClearCart => {
+                self.programs.cart_clear();
+                self.cart_open = false;
+                self.status = "Cleared the uninstall cart.".into();
+            }
+            Action::ToggleCartPanel => self.cart_open = !self.cart_open,
+            Action::InspectCartItem(id) => {
+                self.programs.reveal_and_select(&id);
+            }
+            Action::UninstallCart => self.uninstall_cart(),
             Action::OpenRegistryEntry => self.open_registry_entry(),
             Action::CopyName => self.copy_name(),
             Action::Export => self.export(),
@@ -255,9 +284,65 @@ impl UprootApp {
         if self.programs.selected.len() < 2 || self.preparing_batch {
             return;
         }
-
         let programs: Vec<InstalledProgram> =
             self.programs.selected.iter().map(|&i| self.programs.rows[i].program.clone()).collect();
+        self.uninstall_programs(programs);
+    }
+
+    fn toggle_cart(&mut self, id: &str) {
+        let name = self.programs.rows.iter().find(|r| r.id() == id).map(|r| r.name().to_string());
+        let added = self.programs.cart_toggle(id);
+        if self.programs.cart_rows().is_empty() {
+            self.cart_open = false;
+        }
+        if let Some(name) = name {
+            self.status = if added {
+                format!("Added \"{name}\" to the uninstall cart.")
+            } else {
+                format!("Removed \"{name}\" from the uninstall cart.")
+            };
+        }
+    }
+
+    fn add_selected_to_cart(&mut self) {
+        let added = self.programs.cart_add_selected();
+        self.status = if added == 0 {
+            "Everything selected is already in the uninstall cart.".into()
+        } else if added == 1 {
+            "Added 1 program to the uninstall cart.".into()
+        } else {
+            format!("Added {added} programs to the uninstall cart.")
+        };
+    }
+
+    fn remove_from_cart(&mut self, id: &str) {
+        let name = self.programs.rows.iter().find(|r| r.id() == id).map(|r| r.name().to_string());
+        if self.programs.cart_remove(id)
+            && let Some(name) = name
+        {
+            self.status = format!("Removed \"{name}\" from the uninstall cart.");
+        }
+        if self.programs.cart_rows().is_empty() {
+            self.cart_open = false;
+        }
+    }
+
+    fn uninstall_cart(&mut self) {
+        if self.preparing_batch {
+            return;
+        }
+        let programs = self.programs.cart_programs();
+        if programs.is_empty() {
+            return;
+        }
+        self.uninstall_programs(programs);
+    }
+
+    /// Analyses each program, then opens one session that uninstalls them in turn.
+    fn uninstall_programs(&mut self, programs: Vec<InstalledProgram>) {
+        if programs.is_empty() || self.preparing_batch {
+            return;
+        }
 
         if let Some(blocked) = programs.iter().find_map(program_owner::why_not_here) {
             self.status = format!("Nothing was started. {blocked}");
@@ -265,7 +350,11 @@ impl UprootApp {
         }
 
         self.preparing_batch = true;
-        self.status = format!("Examining {} uninstallers…", programs.len());
+        self.status = if programs.len() == 1 {
+            format!("Examining {}…", programs[0].display_name)
+        } else {
+            format!("Examining {} uninstallers…", programs.len())
+        };
         let cached: Vec<Option<UninstallerProfile>> =
             programs.iter().map(|p| self.programs.analyses.get(&uproot_core::text::fold(&p.id())).cloned()).collect();
 

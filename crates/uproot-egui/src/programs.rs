@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use uproot_core::installed_program::{InstalledProgram, InstallerTechnology, ProgramScope, short_account};
 use uproot_core::program_owner;
+use uproot_core::sizes;
 use uproot_core::text::{contains_ic, fold};
 use uproot_core::uninstall_command::UninstallCommand;
 use uproot_core::uninstaller_analyzer::{self, FindingTone, UninstallerProfile};
@@ -201,6 +202,8 @@ pub struct Programs {
     /// Indexes into `rows`, in the order they were selected. The first is the one the detail pane
     /// shows.
     pub selected: Vec<usize>,
+    /// Folded IDs of programs queued in the uninstall cart, in the order they were added.
+    pub cart: Vec<String>,
     /// Where a Shift-click range starts, as an index into `visible`.
     anchor: Option<usize>,
     pub analyses: HashMap<String, UninstallerProfile>,
@@ -217,6 +220,7 @@ impl Default for Programs {
             sort: Sort::Name,
             show_hidden: false,
             selected: Vec::new(),
+            cart: Vec::new(),
             anchor: None,
             analyses: HashMap::new(),
             loading_store_apps: false,
@@ -239,6 +243,99 @@ impl Programs {
 
     pub fn analysis_of_selected(&self) -> Option<&UninstallerProfile> {
         self.analyses.get(self.selected_row()?.id())
+    }
+
+    // ---- Uninstall cart ------------------------------------------------------
+
+    pub fn cart_contains(&self, id: &str) -> bool {
+        self.cart.iter().any(|queued| queued == id)
+    }
+
+    pub fn cart_add(&mut self, id: &str) -> bool {
+        if self.cart_contains(id) || !self.rows.iter().any(|r| r.id == id) {
+            return false;
+        }
+        self.cart.push(id.to_string());
+        true
+    }
+
+    pub fn cart_remove(&mut self, id: &str) -> bool {
+        let Some(pos) = self.cart.iter().position(|queued| queued == id) else { return false };
+        self.cart.remove(pos);
+        true
+    }
+
+    /// Adds or removes a program from the cart. Returns `true` if it is now in the cart.
+    pub fn cart_toggle(&mut self, id: &str) -> bool {
+        if self.cart_remove(id) { false } else { self.cart_add(id) }
+    }
+
+    /// Adds every selected program not yet in the cart. Returns how many were newly added.
+    pub fn cart_add_selected(&mut self) -> usize {
+        let ids: Vec<String> = self.selected.iter().map(|&i| self.rows[i].id.clone()).collect();
+        let mut added = 0;
+        for id in ids {
+            if self.cart_add(&id) {
+                added += 1;
+            }
+        }
+        added
+    }
+
+    pub fn cart_clear(&mut self) {
+        self.cart.clear();
+    }
+
+    /// Queued rows that exist in the current inventory, in the order they were added.
+    pub fn cart_rows(&self) -> Vec<&Row> {
+        self.cart.iter().filter_map(|id| self.rows.iter().find(|r| &r.id == id)).collect()
+    }
+
+    pub fn cart_programs(&self) -> Vec<InstalledProgram> {
+        self.cart_rows().into_iter().map(|r| r.program.clone()).collect()
+    }
+
+    pub fn cart_total_bytes(&self) -> u64 {
+        self.cart_rows()
+            .into_iter()
+            .filter_map(|r| r.program.estimated_size_kb)
+            .filter_map(|kb| u64::try_from(kb).ok())
+            .fold(0u64, |total, kb| total.saturating_add(kb.saturating_mul(1024)))
+    }
+
+    pub fn cart_summary(&self) -> String {
+        let rows = self.cart_rows();
+        let count = rows.len();
+        let label = if count == 1 { "1 program in cart".to_string() } else { format!("{count} programs in cart") };
+        let bytes = self.cart_total_bytes();
+        if bytes > 0 { format!("{label}  ·  {}", sizes::format(bytes)) } else { label }
+    }
+
+    /// Drops queued IDs that are no longer installed. Call once Store apps have joined the list so
+    /// a queued Store app is not dropped while it is still loading.
+    pub fn prune_cart(&mut self) {
+        self.cart.retain(|id| self.rows.iter().any(|r| &r.id == id));
+    }
+
+    /// Selects a program by ID, clearing search or filter only if it is currently hidden by them.
+    pub fn reveal_and_select(&mut self, id: &str) -> bool {
+        let Some(row_index) = self.rows.iter().position(|r| r.id == id) else { return false };
+        if !self.visible.contains(&row_index) {
+            let p = &self.rows[row_index].program;
+            if p.is_system_component || p.is_update_or_component {
+                self.show_hidden = true;
+            }
+            self.search.clear();
+            self.filter = Filter::All;
+            self.refresh();
+        }
+        if self.visible.contains(&row_index) {
+            self.selected = vec![row_index];
+            self.anchor = self.visible.iter().position(|&i| i == row_index);
+            true
+        } else {
+            false
+        }
     }
 
     /// Replaces the list, keeping the selection on the same program when it is still shown.
@@ -520,5 +617,62 @@ mod tests {
         assert_eq!(csv("a, b"), "\"a, b\"");
         assert_eq!(csv("say \"hi\""), "\"say \"\"hi\"\"\"");
         assert_eq!(csv("=cmd"), "'=cmd");
+    }
+
+    #[test]
+    fn cart_survives_filtering_and_prunes_uninstalled_programs() {
+        let mut list = programs();
+        let apple_id = list.rows.iter().find(|r| r.name() == "apple").unwrap().id().to_string();
+        let zebra_id = list.rows.iter().find(|r| r.name() == "Zebra").unwrap().id().to_string();
+
+        assert!(list.cart_toggle(&apple_id));
+        assert!(list.cart_add(&zebra_id));
+        assert!(!list.cart_add(&zebra_id));
+        assert!(!list.cart_add("nonexistent"));
+        assert_eq!(list.cart_rows().len(), 2);
+
+        // Filtering hides Zebra from view, but it stays in the cart.
+        list.search = "apple".into();
+        list.refresh();
+        assert_eq!(names(&list), ["apple"]);
+        assert_eq!(list.cart_rows().len(), 2);
+        assert!(list.reveal_and_select(&zebra_id));
+        assert_eq!(list.selected_row().unwrap().name(), "Zebra");
+
+        // Replacing the list keeps queued items until prune_cart runs, so async Store apps survive.
+        let mut remaining = vec![program("apple", None)];
+        remaining[0].estimated_size_kb = Some(2048);
+        list.replace(remaining);
+        assert_eq!(list.cart.len(), 2);
+        assert_eq!(list.cart_rows().len(), 1);
+        assert_eq!(list.cart_total_bytes(), 2048 * 1024);
+        assert_eq!(list.cart_summary(), "1 program in cart  ·  2 MB");
+
+        // A queued Store app arriving later stays after pruning, while uninstalled Zebra is dropped.
+        let mut store_app = program("Zebra", Some("Acme"));
+        store_app.key = uproot_core::RegistryLocation::current_user(r"SOFTWARE\Packages\Zebra");
+        let store_id = fold(&store_app.id());
+        list.cart.push(store_id.clone());
+        list.add_store_apps(vec![store_app], None);
+        list.prune_cart();
+        assert!(list.cart_contains(&apple_id));
+        assert!(list.cart_contains(&store_id));
+        assert!(!list.cart_contains(&zebra_id));
+
+        assert!(!list.cart_toggle(&apple_id));
+        assert_eq!(list.cart.len(), 1);
+        list.cart_clear();
+        assert!(list.cart.is_empty());
+    }
+
+    #[test]
+    fn cart_add_selected_deduplicates() {
+        let mut list = programs();
+        list.click(0, false, false);
+        list.click(1, false, true);
+        assert_eq!(list.cart_add_selected(), 2);
+        assert_eq!(list.cart_add_selected(), 0);
+        assert_eq!(list.cart_rows().len(), 2);
+        assert_eq!(list.cart_summary(), "2 programs in cart");
     }
 }
